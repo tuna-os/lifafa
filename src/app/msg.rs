@@ -87,6 +87,14 @@ pub(crate) enum AppMsg {
         folder_id: u32,
         message_id: u32,
     },
+    /// A notification's Copy Code button put the message's verification
+    /// code on the clipboard: what Settings asks to happen to the message
+    /// now.
+    NotificationCopiedCode {
+        account_id: u32,
+        folder_id: u32,
+        message_id: u32,
+    },
     /// A notification's Reply button (#244): the message opens as a click on
     /// the notification opens it, and a reply follows once its body is in.
     NotificationReply {
@@ -104,6 +112,8 @@ pub(crate) enum AppMsg {
     Status { account_id: u32, text: String },
     /// What is left to copy to On This Computer (#552).
     CopyProgress { left: usize },
+    /// A sent message's copy is in On This Computer's Sent (#678).
+    SentFiledHere,
     /// A worker's error, for the log and the notification bar;
     /// `connectivity` marks one that clears itself once a later connect or
     /// sync succeeds.
@@ -124,6 +134,22 @@ pub(crate) enum AppMsg {
     // ---- on_gallery (gallery.rs) ----
     /// Show the attachments gallery (sidebar "Attachments" row).
     ShowAttachments,
+
+    // ---- on_calendar (calendar.rs) ----
+    /// Show the calendar (sidebar "Calendar" row, #715).
+    ShowCalendar,
+    /// A calendar file handed to the app (#767): show the calendar and
+    /// offer to import it.
+    ImportCalendarFile(std::path::PathBuf),
+    /// What the calendar asks of the rest of the app.
+    Calendar(crate::ui::calendar_page::CalendarOutput),
+    /// Show or hide the calendar's day panel (Ctrl+Shift+D).
+    ToggleDayPanel,
+    /// Whether the day panel floats over the panes, there being no room
+    /// to dock it beside them.
+    DayPanelFloat(bool),
+    /// The floating day panel was put away from the panel itself.
+    DayPanelDismissed,
     /// Download an attachment the gallery knows of but has never fetched.
     GalleryFetch {
         account_id: u32,
@@ -152,8 +178,11 @@ pub(crate) enum AppMsg {
     /// Filtered Folders row (every rule's folder).
     UnifiedSelected(UnifiedView),
     /// An account's starred mail, for an account with no Starred folder
-    /// (#482): the unified Starred view narrowed to it.
-    AccountStarredSelected(u32),
+    /// (#482): the unified Starred view narrowed to it. `own_row`: picked
+    /// from the account's own Starred row rather than the unified one.
+    AccountStarredSelected { account_id: u32, own_row: bool },
+    /// The sidebar's next pick stands in for the launch view (#642).
+    StandInView,
     /// A folder row was chosen (the sidebar, the command palette): list it.
     FolderSelected {
         account_id: u32,
@@ -220,6 +249,13 @@ pub(crate) enum AppMsg {
     /// The narrow-window breakpoint applied/unapplied — collapse the sidebar to
     /// its icon rail (and restore it) without touching the user's preference.
     AutoRail(bool),
+    /// The text size changed, here or on the desktop: the expanded
+    /// sidebar's widths follow it.
+    TextScaleChanged,
+    /// The window passed a breakpoint: the rail's, or the phone layout's.
+    WindowShape,
+    /// The phone layout (#728) goes to the reader's page or back to the list.
+    PhonePage { reading: bool },
     /// The message-pane header's sidebar button: flip the sidebar between the
     /// expanded pane and the icon rail. Routed through the sidebar component so
     /// its CollapsedChanged output drives the same peek/pin/persist logic as
@@ -228,9 +264,13 @@ pub(crate) enum AppMsg {
     /// The floating sidebar overlay was dismissed from outside (a click on the
     /// dimmed content, an Escape) rather than via the sidebar's own button.
     SidebarPeekDismissed,
-    /// The cursor entered the sidebar pane — open the hover peek (rail +
-    /// preference permitting).
-    SidebarHoverEnter,
+    /// The pointer rested on a sidebar button: float the sidebar out over
+    /// the panes, the rail and the setting permitting. The button's bounds
+    /// across the window.
+    SidebarButtonRest([f32; 4]),
+    /// The pointer has been off the peek and its edge button for half a
+    /// second, with none of the panel's menus open.
+    SidebarPeekLeft,
 
     // ---- on_folder_menu (folder_menu.rs) ----
     /// A choice from a sidebar row's right-click menu.
@@ -270,6 +310,16 @@ pub(crate) enum AppMsg {
     },
     /// Delete a custom folder (its contents are moved to Trash first).
     DeleteFolder { account_id: u32, path: String },
+
+    // ---- on_empty_count (empty_count.rs) ----
+    /// A server's count for a folder about to be emptied (#676).
+    FolderCounted {
+        account_id: u32,
+        path: String,
+        count: Option<u32>,
+    },
+    /// The empty numbered by this generation asks with what it has.
+    EmptyCountWait(u32),
 
     // ---- on_search (search.rs) ----
     /// The indexes of the folders not opened this run, read from disk for
@@ -402,6 +452,14 @@ pub(crate) enum AppMsg {
         x: f64,
         y: f64,
     },
+    /// A message window's Copy To (#398): the folder picker over that
+    /// window, at its point (x, y). The window stays open.
+    PopoutCopyTo {
+        key: (u32, u32),
+        message: Box<Message>,
+        x: f64,
+        y: f64,
+    },
     /// A message window's single-key shortcut that needs the app (#392):
     /// the window's message and the conversation it shows.
     PopoutShortcut {
@@ -411,6 +469,9 @@ pub(crate) enum AppMsg {
     },
     /// Show the source of the open message.
     ViewSource,
+    /// Ctrl+Shift+T: the open message's plain text, or its formatted text
+    /// (#747).
+    TogglePlainText,
 
     // ---- on_attachments (attachments.rs) ----
     /// Download a specific message's attachments (from a popout window).
@@ -428,12 +489,13 @@ pub(crate) enum AppMsg {
         items: Vec<Attachment>,
         start: usize,
     },
-    /// A card's attachment chip (#213): open the file, or save it.
+    /// A card's attachment chip (#213): open the file, save it, or
+    /// preview it (#625).
     CardAttachment {
         account_id: u32,
         id: u32,
         index: usize,
-        save: bool,
+        action: crate::ui::message_view::ChipAction,
     },
     /// The drawer's "Show in Message": scroll the reader to the message this
     /// attachment came with (#213).
@@ -562,6 +624,14 @@ pub(crate) enum AppMsg {
     /// A worker finished one bulk MoveMessages request; stops the busy
     /// indicator once all outstanding bulk moves are done.
     BulkComplete,
+    /// A worker ran a chunk of a big move or erase, or failed to
+    /// (`sweep.rs`).
+    BulkSettled {
+        account_id: u32,
+        path: String,
+        uids: Vec<u32>,
+        ok: bool,
+    },
     /// Mark the open message, or the selection, as spam; in Junk the same
     /// action says it is not spam (#168).
     MarkSpam,
@@ -738,8 +808,20 @@ pub(crate) enum AppMsg {
     },
     /// A contact write finished (`Some` = the error to show).
     ContactWriteDone(Option<String>),
-    /// `.vcf` files chosen in the Contacts page, to import into the Hylki book.
-    ImportContacts(Vec<std::path::PathBuf>),
+    /// Files chosen to import, and the book to offer first.
+    ImportContacts {
+        paths: Vec<std::path::PathBuf>,
+        book: Option<String>,
+    },
+    /// Import from Thunderbird's profiles, or a folder chosen when none is
+    /// found (#681).
+    ImportThunderbird { book: Option<String> },
+    ChooseThunderbirdFolder { book: Option<String> },
+    /// Pick people from the mail to import (#677).
+    ImportFromMail { book: Option<String> },
+    /// The files are read: ask where they go and what their columns are.
+    ContactImportReady(Box<crate::contacts::import::ImportStart>),
+    RunContactImport(crate::contacts::import::ImportRequest),
     /// The import finished.
     ContactsImported(Result<crate::contacts::local::ImportOutcome, String>),
 
@@ -818,6 +900,10 @@ pub(crate) enum AppMsg {
     ListSortChanged(&'static str, bool),
     /// The open view's sort becomes every view's.
     ListSortForAll,
+    /// Sender or Recipients was chosen for the open view's rows (#657).
+    ListShowRecipients(bool),
+    /// The date sections folded in the open view changed (#659).
+    ListFoldedDays(Vec<String>),
 
     // ---- on_identity (identity.rs) ----
     /// A Gravatar one of the accounts asked for came back (#189).
@@ -858,6 +944,10 @@ pub(crate) enum AppMsg {
     RestartNow,
     /// Quit was chosen from the tray icon's menu.
     QuitFromTray,
+
+    // ---- on_updates (updates.rs) ----
+    /// Updates of Hylki itself.
+    Updates(super::updates::UpdateMsg),
     /// "View all unread" was chosen from the tray icon's menu: go to All
     /// Inboxes, or without it to the first inbox holding unread mail.
     TrayViewUnread,
@@ -998,6 +1088,11 @@ pub(crate) enum AppMsg {
         id: u32,
         origin: crate::models::DraftOrigin,
     },
+    /// A message with something written in it was discarded: it goes on
+    /// the Undo history, and a toast may offer it back too (#678).
+    ComposeDiscarded(Box<OutgoingMessage>),
+    /// The toast's Undo: discarded message `key` reopens in a composer.
+    UndoDiscard(u64),
     /// The composer's Delete Draft: trash the draft it was opened from and
     /// close that composer without saving.
     DeleteDraft {
@@ -1017,6 +1112,8 @@ pub(crate) enum AppMsg {
     // ---- on_settings_window (settings_window.rs) ----
     /// Select a settings category by id (the showcase hook).
     ShowSettingsPage(String),
+    /// Settings → Calendars' add page for a CalDAV account (#715).
+    AddCalendarAccount,
     /// Open the settings window on the user's preferred view (the menu entry).
     OpenSettings,
     /// The Settings window showed a category; remembered for reopening.
@@ -1028,8 +1125,8 @@ pub(crate) enum AppMsg {
     /// Close the Settings window as the user would (the showcase's reopen
     /// timing).
     DebugCloseSettings,
-    /// Build the Settings window ahead of its first open (see the handler).
-    PrewarmSettings,
+    /// Settings is showing an account page and has no accounts panel yet.
+    SettingsWantAccounts,
     /// The accounts editor subpage opened/closed in the settings window.
     SettingsEditorOpen(Option<&'static str>),
     /// A settings editor was asked whether it can be left: `ask` when it
@@ -1044,12 +1141,50 @@ pub(crate) enum AppMsg {
     /// keeps, from the last connect (#346).
     WantIdentities(String),
 
-    // ---- on_uri_queue (uri_queue.rs) ----
-    /// A message file (.eml) handed in from a file manager or the command
-    /// line, or picked with Open Message File (#398).
+    // ---- on_message_files (message_files.rs) ----
+    /// A message file (.eml, .msg or mbox) handed in from a file manager or
+    /// the command line, or picked with Open Message File (#398).
     OpenMessageFile(std::path::PathBuf),
     /// Choose a message file to read (#398).
     PickMessageFile,
+    /// A message file is read, off the main loop.
+    MessageFileRead {
+        path: std::path::PathBuf,
+        read: Result<Vec<super::message_files::ReadMessage>, String>,
+    },
+    /// Open one message of an mbox file's list, by its index there.
+    OpenFileListMessage {
+        path: std::path::PathBuf,
+        index: usize,
+    },
+    /// An mbox file's list window closed.
+    FileListClosed(std::path::PathBuf),
+    /// Copy All To… in an mbox file's list, its button at (`x`, `y`).
+    FileListCopyAll {
+        path: std::path::PathBuf,
+        x: f64,
+        y: f64,
+    },
+    /// Copy messages open from a file into `dest`, with the read and
+    /// starred state their file gave them.
+    CopyFilesTo {
+        keys: Vec<(u32, u32)>,
+        account_id: u32,
+        dest: String,
+    },
+
+    // ---- on_uri_queue (uri_queue.rs) ----
+    /// Save the message or conversation open in the reader as a file
+    /// (#398), from the command palette.
+    SaveAsFileCurrent,
+    /// A card's Show Plain Text or Show Formatted Text (#747).
+    PlainText {
+        message: Box<crate::models::Message>,
+        entry: crate::ui::message_view::PlainTextEntry,
+    },
+    /// Always display in plain text changed and the cache dropped the bodies it would
+    /// render otherwise (#747).
+    PlainBodiesDropped,
     /// A `mid:` link (RFC 2392) from anywhere on the system (#130): open the
     /// message with that Message-ID.
     OpenMid(String),
@@ -1116,6 +1251,9 @@ pub(crate) enum AppMsg {
     /// A message's Undo Send delay is over, or Send now was asked for it in
     /// the Outbox: it goes to its worker (#434).
     DispatchSend(u64),
+    /// A message's copy is in the Outbox under this id, or could not be
+    /// written there (#678).
+    Journaled { ticket: u64, id: Option<u32> },
     /// Undo on a message still waiting out its delay (#434).
     UndoSend(u64),
     /// The worker is done with a message on its way out (#434).
@@ -1123,6 +1261,9 @@ pub(crate) enum AppMsg {
     /// An account's worker sent a message: refresh the folder its copy
     /// lands in when it is the open one.
     Sent { account_id: u32 },
+    /// An account's worker panicked (#684): its sends are kept and it is
+    /// started again.
+    WorkerStopped { account_id: u32 },
     /// A message nothing could keep, back for a composer (#340).
     Unsent {
         account_id: u32,
@@ -1250,8 +1391,9 @@ pub(crate) enum AppMsg {
     FlagsSynced { account_id: u32, paths: Vec<String> },
     /// Count every smart folder's unread mail now (the debounce ran out).
     CountSmartFolders,
-    /// The smart folders' unread counts, by id, for the sidebar.
-    SmartCounts(HashMap<String, u32>),
+    /// The smart folders' unread counts, by id, and the tag rows' (#717),
+    /// for the sidebar.
+    SmartCounts(HashMap<String, u32>, crate::ui::sidebar::TagUnread),
     /// The smart folders as Settings left them.
     SetSmartFolders(Vec<config::SmartFolder>),
 
@@ -1370,6 +1512,8 @@ pub(crate) enum AppMsg {
         account_id: u32,
         folder_id: u32,
         unread: u32,
+        /// Every message in the folder (#720), when the same check counted.
+        total: Option<u32>,
     },
     /// The worker stored (or failed to store) a read/unread change the app
     /// had applied ahead of it.
@@ -1377,6 +1521,14 @@ pub(crate) enum AppMsg {
         account_id: u32,
         path: String,
         uid: u32,
+    },
+    /// A chunk of a sweeping read or star change was stored, or failed.
+    FlagsSettled {
+        account_id: u32,
+        path: String,
+        uids: Vec<u32>,
+        flag: crate::worker::MailFlag,
+        ok: bool,
     },
     /// A message was replied to or forwarded, and the server told (#454).
     Answered {
@@ -1393,6 +1545,14 @@ pub(crate) enum AppMsg {
         uid: u32,
         keyword: String,
     },
+    /// A chunk of a tag sweep was stored, or failed.
+    TagsSettled {
+        account_id: u32,
+        path: String,
+        uids: Vec<u32>,
+        keyword: String,
+        ok: bool,
+    },
     /// The worker has run (or failed) the move that took these messages
     /// out of `path`: its lists can be believed about them again.
     MovesSettled {
@@ -1406,6 +1566,7 @@ pub(crate) enum AppMsg {
         account_id: u32,
         path: String,
         unread: u32,
+        total: Option<u32>,
     },
     /// The message-body filter conditions the server confirmed for a folder's
     /// listed mail (#191): uid → the lowercased alternatives found in it.
@@ -1428,6 +1589,13 @@ pub(crate) enum AppMsg {
     RawImported {
         token: u64,
         result: Result<(), String>,
+    },
+    /// An encrypted draft decrypted for its editor (the pending sealed
+    /// draft's `token`): the message with its protected headers, or why
+    /// it could not be.
+    DraftDecrypted {
+        token: u64,
+        raw: Result<Vec<u8>, String>,
     },
 
     // ---- on_events_messages (events_messages.rs) ----
@@ -1473,8 +1641,12 @@ pub(crate) enum AppMsg {
         path: String,
         body: String,
     },
-    /// A message's source arrived: show it.
-    Source { text: String },
+    /// A message's source arrived, `None` when it could not be loaded.
+    Source {
+        account_id: u32,
+        message_id: u32,
+        text: Option<String>,
+    },
     /// These, like `Body`, name the folder: a UID means a message only
     /// within its folder.
     Attachments {

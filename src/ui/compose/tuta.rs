@@ -503,9 +503,9 @@ impl Compose {
         self.refresh_tuta(widgets);
     }
 
-    /// Handles [`ComposeInput::RecipientsChanged`]: the marks at once, the
-    /// question once the typing rests.
-    pub(super) fn on_recipients_changed(
+    /// Handles [`ComposeInput::RecipientsChanged`] for a Tuta From: the
+    /// marks at once, the question once the typing rests.
+    pub(super) fn on_tuta_recipients_changed(
         &mut self,
         widgets: &ComposeWidgets,
         sender: &ComponentSender<Self>,

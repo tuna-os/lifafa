@@ -8,11 +8,13 @@ pub(super) struct AliasDialog {
     window: adw::Window,
     name_row: adw::EntryRow,
     addr_row: adw::EntryRow,
+    default_row: adw::SwitchRow,
     smtp_switch: adw::SwitchRow,
     host_row: adw::EntryRow,
     port_row: adw::EntryRow,
     user_row: adw::EntryRow,
     pass_row: adw::PasswordEntryRow,
+    saves_row: adw::SwitchRow,
     test_btn: gtk::Button,
     test_result: gtk::Label,
 }
@@ -87,11 +89,21 @@ impl AccountsWindow {
             let row = adw::ActionRow::new();
             row.set_activatable(true);
             row.set_title(&gtk::glib::markup_escape_text(&alias.identity));
-            row.set_subtitle(&gtk::glib::markup_escape_text(&if alias.has_own_smtp() {
-                i18n_f("Sends through {host}", &[("host", &alias.smtp_host)])
-            } else {
-                i18n("Sends through this account")
-            }));
+            // Only an alias with a server of its own says so; the rest send
+            // through the account, which goes without saying.
+            if alias.has_own_smtp() {
+                row.set_subtitle(&gtk::glib::markup_escape_text(&i18n_f(
+                    "Sends through {host}",
+                    &[("host", &alias.smtp_host)],
+                )));
+            }
+
+            if alias.default_from {
+                let tag = gtk::Label::new(Some(i18n("Default").as_str()));
+                tag.add_css_class("dim-label");
+                tag.add_css_class("caption");
+                row.add_suffix(&tag);
+            }
 
             // A dim pencil says "activate to edit"; the trash button removes.
             let edit = gtk::Image::from_icon_name("document-edit-symbolic");
@@ -120,7 +132,7 @@ impl AccountsWindow {
             };
             row.set_title(&gtk::glib::markup_escape_text(&title));
             row.set_subtitle(&i18n(
-                "Kept on the server; change it in your provider's webmail.",
+                "Kept on the server; change it in your provider’s webmail.",
             ));
             list.append(&row);
         }
@@ -169,13 +181,6 @@ impl AccountsWindow {
 
         let (name, addr) = split_identity(&alias.identity);
         let identity_group = adw::PreferencesGroup::new();
-        identity_group.set_description(Some(
-            i18n(
-                "Will appear in the composer's From menu. Replies to mail sent here will come \
-                 from this address.",
-            )
-            .as_str(),
-        ));
         let name_row = adw::EntryRow::builder()
             .title(i18n("Display name (optional)"))
             .build();
@@ -184,15 +189,22 @@ impl AccountsWindow {
             .title(i18n("Email address"))
             .build();
         addr_row.set_text(&addr);
+        // One alias per account can stand in for the account's own address
+        // wherever a message has no From of its own to go by (#157).
+        let default_row = adw::SwitchRow::builder()
+            .title(i18n("Default From address"))
+            .build();
+        default_row.set_active(alias.default_from);
         identity_group.add(&name_row);
         identity_group.add(&addr_row);
+        identity_group.add(&default_row);
 
         let smtp_group = adw::PreferencesGroup::new();
         smtp_group.set_title(&i18n("Sending"));
         let smtp_switch = adw::SwitchRow::builder()
             .title(i18n("Own SMTP server"))
             .subtitle(i18n(
-                "Needed when this account's provider, such as Gmail, rewrites the sender.",
+                "Needed when this account’s provider, such as Gmail, rewrites the sender.",
             ))
             .build();
         smtp_switch.set_active(alias.has_own_smtp());
@@ -208,11 +220,19 @@ impl AccountsWindow {
             .title(i18n("SMTP password"))
             .build();
         pass_row.set_text(&alias.smtp_password);
+        // The account's switch of the same name covers only its own SMTP
+        // (#647): this one is for a server that files in this account too.
+        let saves_row = adw::SwitchRow::builder()
+            .title(i18n("Server saves its own copy of sent mail"))
+            .subtitle(i18n("Only when this server files sent mail in this account."))
+            .build();
+        saves_row.set_active(alias.server_saves_sent);
         smtp_group.add(&smtp_switch);
         smtp_group.add(&host_row);
         smtp_group.add(&port_row);
         smtp_group.add(&user_row);
         smtp_group.add(&pass_row);
+        smtp_group.add(&saves_row);
 
         let test_btn = gtk::Button::with_label(&i18n("Test SMTP"));
         test_btn.set_halign(gtk::Align::Start);
@@ -231,6 +251,7 @@ impl AccountsWindow {
             port_row.upcast_ref(),
             user_row.upcast_ref(),
             pass_row.upcast_ref(),
+            saves_row.upcast_ref(),
             test_box.upcast_ref(),
         ] {
             smtp_switch
@@ -291,11 +312,13 @@ impl AccountsWindow {
             window,
             name_row,
             addr_row,
+            default_row,
             smtp_switch,
             host_row,
             port_row,
             user_row,
             pass_row,
+            saves_row,
             test_btn,
             test_result,
         });
@@ -352,6 +375,7 @@ impl AccountsWindow {
             // dropped on Save, when the removal actually takes effect.
             self.alias_edits.remove(i);
             self.rebuild_alias_list(&widgets.form.aliases_list, &sender);
+            self.refresh_copy_rows(widgets);
         }
     }
 
@@ -400,7 +424,7 @@ impl AccountsWindow {
         } else if conflict || (shared && own_smtp) {
             d.addr_row.add_css_class("error");
             d.addr_row.set_tooltip_text(Some(
-                i18n("Names that share an address send through this account's server.").as_str(),
+                i18n("Names that share an address send through this account’s server.").as_str(),
             ));
             bad = true;
         }
@@ -432,7 +456,15 @@ impl AccountsWindow {
             smtp_port: port,
             smtp_username: if own_smtp { user } else { String::new() },
             smtp_password: if own_smtp { pass } else { String::new() },
+            server_saves_sent: own_smtp && d.saves_row.is_active(),
+            default_from: d.default_row.is_active(),
         };
+        // Only one alias can be the default.
+        if alias.default_from {
+            for other in &mut self.alias_edits {
+                other.default_from = false;
+            }
+        }
         match self.alias_editing {
             Some(i) if i < self.alias_edits.len() => self.alias_edits[i] = alias,
             _ => self.alias_edits.push(alias),
@@ -440,6 +472,7 @@ impl AccountsWindow {
         self.alias_editing = None;
         self.close_alias_dialog();
         self.rebuild_alias_list(&widgets.form.aliases_list, &sender);
+        self.refresh_copy_rows(widgets);
     }
 
     pub(super) fn on_alias_dialog_test(
@@ -456,6 +489,7 @@ impl AccountsWindow {
             smtp_port: trimmed(&d.port_row).parse().unwrap_or(587),
             smtp_username: trimmed(&d.user_row),
             smtp_password: d.pass_row.text().to_string(),
+            ..AliasConfig::default()
         };
         let email = trimmed(&widgets.form.email_row);
         d.test_btn.set_sensitive(false);

@@ -1,7 +1,7 @@
 //! Filling a bound row from its data: text, columns, flags, tags and the
 //! classes its host widget wears. Runs on every bind; kept cheap.
 
-use super::faces::recipient_names;
+use super::faces::{recipient_names, writers_lines, writers_tip};
 use super::headings::{due_label, pill_label};
 use super::row::Row;
 use super::shared::{RowLook, RowShared};
@@ -18,6 +18,9 @@ impl Row {
     pub(crate) fn refresh(&self) {
         let Some(shared) = self.shared() else { return };
         let Some(data) = self.data() else { return };
+        if self.refresh_fold(&data) {
+            return;
+        }
         let look = shared.look.borrow().clone();
         let msg = &data.msg;
         let meta = &data.meta;
@@ -25,6 +28,7 @@ impl Row {
         self.sync_host_classes();
         self.refresh_frame(&data, &look);
         self.refresh_avatar(&data, &look);
+        self.refresh_hover(&data, &look);
         let unread = msg.unread || meta.unread;
         self.refresh_marks(&data, &look, unread);
         if look.single_line {
@@ -139,12 +143,24 @@ impl Row {
         });
 
         w.name_col.set_visible(col(ListColumn::Sender));
-        w.name.set_label(&self.name_line(data, look));
-        w.name.set_css_classes(if unread {
-            &["message-sender", "unread"]
+        // A conversation names everyone who wrote in it (#752), bold only
+        // where something they wrote is unread, so the label's own weight
+        // stays the read one. A Sent folder names who the mail went to.
+        let writers = Some(&meta.writers).filter(|w| !look.show_recipient && !w.is_empty());
+        if let Some(writers) = writers {
+            let lines = writers_lines(writers, if single { 700 } else { 800 });
+            w.name.set_lines(&lines, true);
+            w.name.set_tooltip_text(Some(&writers_tip(writers)));
+            w.name.set_line_classes(&["message-sender"]);
         } else {
-            &["message-sender"]
-        });
+            w.name.set_text(&self.name_line(data, look));
+            w.name.set_tooltip_text(None);
+            w.name.set_line_classes(if unread {
+                &["message-sender", "unread"]
+            } else {
+                &["message-sender"]
+            });
+        }
         // On one line an icon keeps its column whether lit or not, so the
         // columns after it line up.
         w.clip.set_visible(if single {
@@ -342,10 +358,14 @@ impl Row {
         let w = &self.w;
         let single = look.single_line;
         let preview = meta.preview.as_deref().unwrap_or(&msg.preview);
-        w.preview_line.set_visible(look.preview_lines > 0);
-        w.lock
-            .set_visible(crate::models::preview_is_encrypted(preview));
+        let locked = crate::models::preview_is_encrypted(preview);
+        w.lock.set_visible(locked);
         let shown = crate::models::preview_display(preview);
+        // A message with no text to show gives the line back: kept, it was
+        // an empty band under the subject that left the card's content
+        // sitting high beside the centered avatar.
+        w.preview_line
+            .set_visible(look.preview_lines > 0 && (locked || !shown.trim().is_empty()));
         if single {
             // Carried by the subject's label on one line.
             w.preview.set_visible(false);
@@ -472,6 +492,7 @@ impl Row {
         }
         drop(st);
         self.w.host.set_css_classes(&v);
+        self.sync_hover_actions();
     }
 
     /// Rebuild the row's chips when the keywords, the labels or the tags

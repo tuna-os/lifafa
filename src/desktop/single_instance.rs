@@ -26,6 +26,49 @@ impl UriKind {
     }
 }
 
+/// A view a launcher action opens (`hylki --contacts`, `hylki --calendar`,
+/// `hylki --attachments`): the desktop file's actions of those names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartView {
+    Contacts,
+    Calendar,
+    Attachments,
+}
+
+impl StartView {
+    pub(crate) const ALL: [StartView; 3] = [StartView::Contacts, StartView::Calendar, StartView::Attachments];
+
+    /// The command-line flag that asks for this view.
+    pub(crate) fn flag(self) -> &'static str {
+        match self {
+            StartView::Contacts => "--contacts",
+            StartView::Calendar => "--calendar",
+            StartView::Attachments => "--attachments",
+        }
+    }
+
+    /// The app action that shows it, which a second launch activates on the
+    /// running instance.
+    pub(crate) fn action(self) -> &'static str {
+        match self {
+            StartView::Contacts => "show-contacts",
+            StartView::Calendar => "show-calendar",
+            StartView::Attachments => "show-attachments",
+        }
+    }
+
+    /// The view flags taken out of `args` (GTK would reject them as unknown,
+    /// as it would `--hidden`), and the last one asked for.
+    pub(crate) fn strip(mut args: Vec<String>) -> (Vec<String>, Option<StartView>) {
+        let view = args
+            .iter()
+            .rev()
+            .find_map(|a| Self::ALL.into_iter().find(|v| v.flag() == a));
+        args.retain(|a| !Self::ALL.iter().any(|v| v.flag() == a));
+        (args, view)
+    }
+}
+
 /// Whether another instance already owns the app's D-Bus name.
 pub(crate) fn primary_instance_running() -> bool {
     use gtk::glib::prelude::ToVariant;
@@ -49,6 +92,19 @@ pub(crate) fn primary_instance_running() -> bool {
     .is_some_and(|(owned,)| owned)
 }
 
+/// What came of handing a launch to the running instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HandOff {
+    /// The running instance took it: this process is done.
+    Delivered,
+    /// No instance was there after all (it quit between the name check and
+    /// the hand-off): this one starts instead.
+    NoPrimary,
+    /// An instance holds the name but does not answer (#691). Starting would
+    /// only wait for it a second time, under the same name.
+    Unanswered,
+}
+
 /// Forward this invocation to the running primary instance and return once
 /// it has been accepted: `Open` with any mailto:/mid:/file arguments, plain
 /// `Activate` (present the window) otherwise.
@@ -67,9 +123,9 @@ pub(crate) fn primary_instance_running() -> bool {
 /// from whoever launched us: Nautilus's "Send by email", a mailto: link in
 /// a browser.)
 ///
-/// Returns false when no primary answered after all (it quit between the
-/// name check and the hand-off): the caller then starts normally.
-pub(crate) fn relay_to_primary(args: &[String]) -> bool {
+/// A `view` (a launcher action) is asked for with that app action instead of
+/// `Activate`; it goes through the same remote path, so it carries the token.
+pub(crate) fn relay_to_primary(args: &[String], view: Option<StartView>) -> HandOff {
     use gtk::gio::prelude::ApplicationExt;
     let files: Vec<gtk::gio::File> = args
         .iter()
@@ -89,36 +145,80 @@ pub(crate) fn relay_to_primary(args: &[String]) -> bool {
         .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     if let Err(e) = remote.register(gtk::gio::Cancellable::NONE) {
+        if e.matches(gtk::gio::IOErrorEnum::TimedOut) {
+            tracing::error!(
+                "Hylki is already running but does not answer. End it with \
+                 `{}`, then start Hylki again.",
+                end_command()
+            );
+            return HandOff::Unanswered;
+        }
         tracing::warn!("hand-off to the running instance failed: {e}");
-        return false;
+        return HandOff::NoPrimary;
     }
     if !remote.is_remote() {
         // The name was free after all: we own it now, and releasing it
         // (dropping the object) lets the real app take it below.
         tracing::info!("the running instance left before the hand-off; starting instead");
         drop(remote);
-        return false;
+        return HandOff::NoPrimary;
     }
     tracing::info!(
         "handing off to the running instance ({} argument(s))",
         files.len()
     );
-    if files.is_empty() {
-        remote.activate();
-    } else {
-        remote.open(&files, "");
+    use gtk::gio::prelude::ActionGroupExt;
+    match view {
+        // A primary still starting up has not added the action yet: it
+        // only comes to the front then.
+        Some(view) if files.is_empty() && remote.has_action(view.action()) => {
+            remote.activate_action(view.action(), None);
+            // Unlike Activate and Open, an action goes out without waiting
+            // for a reply: flush it before the process ends.
+            if let Some(conn) = remote.dbus_connection() {
+                let _ = conn.flush_sync(gtk::gio::Cancellable::NONE);
+            }
+        }
+        _ if files.is_empty() => remote.activate(),
+        _ => remote.open(&files, ""),
     }
     // The call has been delivered (both are synchronous round trips). The
     // process ends right after this; letting the object go instead would
     // only print GLib's "did not unregister from D-Bus" warning to the
     // terminal, so it is deliberately left alive.
     std::mem::forget(remote);
-    true
+    HandOff::Delivered
+}
+
+/// The command that ends every running copy of this install.
+fn end_command() -> String {
+    if crate::desktop::platform::is_flatpak() {
+        format!("flatpak kill {APP_ID}")
+    } else {
+        "pkill -x hylki".to_string()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_flags_are_taken_out_of_the_arguments() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            StartView::strip(args(&["hylki", "--contacts"])),
+            (args(&["hylki"]), Some(StartView::Contacts))
+        );
+        assert_eq!(
+            StartView::strip(args(&["hylki", "--contacts", "mailto:", "--attachments"])),
+            (args(&["hylki", "mailto:"]), Some(StartView::Attachments))
+        );
+        assert_eq!(
+            StartView::strip(args(&["hylki", "a.pdf"])),
+            (args(&["hylki", "a.pdf"]), None)
+        );
+    }
 
     #[test]
     fn arguments_are_told_apart_by_their_scheme() {

@@ -37,6 +37,10 @@ pub(super) static WIZARD_HOLDS_LIGHT: std::sync::atomic::AtomicBool =
 /// - The remote-content banner's shield: amber on dark, a deeper orange on
 ///   light where amber washes out.
 /// - The Refresh button while offline (#442): orange, a step deeper on light.
+/// - The attachment type icons' palette step (#651).
+/// - The account rail's marker of the item on screen: the text color on
+///   dark, the desktop's accent on light, where the dark text color reads
+///   as a smudge.
 /// - The composer's ground: the reader's deeper page shade, read from the
 ///   live theme (#148) rather than the stock GNOME values, so a custom theme
 ///   carries through to the composer like it does to the reader.
@@ -67,6 +71,7 @@ pub(super) fn install_scheme_css(window: &impl IsA<gtk::Widget>) {
         let shield = if dark { "#ffca28" } else { "#ff7800" };
         // GNOME's orange: its lighter step on dark, its deeper one on light.
         let offline = if dark { "#ffa348" } else { "#e66100" };
+        let marker = if dark { "currentColor" } else { "@accent_bg_color" };
         // The compose surface sits on the reader's deeper page ground — the
         // same shade the threaded cards float on, as the theme defines it.
         let (_, page, _) = crate::ui::message_view::theme_grounds_for(&window, dark);
@@ -89,8 +94,11 @@ pub(super) fn install_scheme_css(window: &impl IsA<gtk::Widget>) {
                color: @window_fg_color; }}\
              .remote-alert image {{ color: {shield}; }}\
              .refresh-offline {{ color: {offline}; }}\
+             .rail-edge-marker {{ background-color: {marker}; }}\
              .inline-compose-surface, .compose-pane {{ background-color: {page}; }}\
-             .reader-split > separator {{ background-color: {page}; }}"
+             .reader-split > separator {{ background-color: {page}; }}\
+             {ftype}",
+            ftype = crate::ui::thumbnails::ftype_css(dark),
         ));
     };
     let style = adw::StyleManager::default();

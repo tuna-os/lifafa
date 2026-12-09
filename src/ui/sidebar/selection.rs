@@ -105,9 +105,14 @@ impl Sidebar {
                 w.list.unselect_all();
             }
         }
+        for (id, w) in &self.favorite_sections {
+            if !matches!(&keep, Sel::Favorite(acc, _) if acc == id) {
+                w.list.unselect_all();
+            }
+        }
         // One list holds both footer rows; single-selection makes them
         // mutually exclusive, so it only needs clearing when neither is kept.
-        if keep != Sel::Attachments && keep != Sel::Contacts {
+        if keep != Sel::Attachments && !keep.is_contacts() && keep != Sel::Calendar {
             if let Some(l) = &self.footer_list {
                 l.unselect_all();
             }
@@ -144,6 +149,12 @@ impl Sidebar {
         }
     }
 
+    fn select_calendar(&self) {
+        if let (Some(list), Some(row)) = (&self.footer_list, &self.calendar_row) {
+            list.select_row(Some(row));
+        }
+    }
+
     fn select_attachments(&self) {
         if let (Some(list), Some(row)) = (&self.footer_list, &self.attachments_row) {
             list.select_row(Some(row));
@@ -151,10 +162,10 @@ impl Sidebar {
     }
 
     /// The Contacts row (every contact), or a book or group under it.
+    /// The footer's Contacts button stays lit beside it, for the module.
     pub(super) fn select_contacts(&self, scope: Option<&crate::ui::contacts_page::ContactScope>) {
         if let (Some(list), Some(row)) = (&self.footer_list, &self.contacts_row) {
             list.select_row(Some(row));
-            return;
         }
         let Some(w) = self.kind_widgets.get(&UnifiedRow::Contacts) else {
             return;
@@ -251,14 +262,19 @@ impl Sidebar {
                 _ => self.start = None,
             }
         }
-        if self.show_unified {
+        if self.account_rail {
+            // The opening view of whatever the account rail has picked.
+            if let Some(sel) = self.rail_default(self.rail_scope) {
+                self.select_sel(sel);
+            }
+        } else if self.show_unified {
             self.select_unified();
         } else if let Some(acc) = self
             .sections
             .iter()
             .find(|s| !s.folders.is_empty())
             .map(|s| s.account.id)
-            .filter(|_| self.show_accounts && !self.focus_hide_accounts)
+            .filter(|_| self.show_accounts)
         {
             self.select_folder_index(acc, 0);
         }
@@ -266,10 +282,11 @@ impl Sidebar {
 
     /// Select the row for `sel`. While the list holds no selection, the
     /// row's own handler takes it up and tells the app.
-    fn select_sel(&self, sel: Sel) {
+    pub(super) fn select_sel(&self, sel: Sel) {
         match sel {
             Sel::Unified => self.select_unified(),
             Sel::Attachments => self.select_attachments(),
+            Sel::Calendar => self.select_calendar(),
             Sel::Contacts => self.select_contacts(None),
             Sel::ContactScope(scope) => self.select_contacts(Some(&scope)),
             Sel::Outbox => self.select_outbox(),
@@ -292,6 +309,7 @@ impl Sidebar {
                 }
             }
             Sel::Favorite(acc, path) => {
+                self.select_account_favorite(acc, &path);
                 if let Some(w) = self.kind_widgets.get(&UnifiedRow::Favorites) {
                     if let Some(idx) = self
                         .favorite_folders
@@ -345,9 +363,12 @@ impl Sidebar {
             .filter(|p| section.folders.iter().any(|f| &f.path == *p))
             .cloned()
             .or_else(|| inbox.clone())?;
-        let accounts_shown = self.show_accounts && !self.focus_hide_accounts;
-        let in_inboxes =
-            self.show_unified && self.unified_inboxes.iter().any(|r| r.account_id == acc);
+        // The account rail lists the launch view's account (see
+        // `settle_rail_scope`), its inbox among its folders.
+        let accounts_shown = self.account_rail || self.show_accounts;
+        let in_inboxes = !self.account_rail
+            && self.show_unified
+            && self.unified_inboxes.iter().any(|r| r.account_id == acc);
         if inbox.as_ref() == Some(&path) && in_inboxes && (self.unified_expanded || !accounts_shown)
         {
             return Some(Sel::UnifiedInbox(acc));
@@ -529,11 +550,37 @@ impl Sidebar {
 }
 
 impl Sidebar {
-    pub(super) fn on_drop_start(&mut self) {
+    pub(super) fn on_drop_start(&mut self, sender: &ComponentSender<Self>) {
+        self.start_wait = false;
         let waited = self.start.take().is_some() | self.reannounce.take().is_some();
         if waited && self.selected == Sel::None {
+            let _ = sender.output(SidebarOutput::StandIn);
             self.restore_selection();
         }
+    }
+
+    /// Give the launch view's account five seconds to list its folders,
+    /// counted from when the account itself is listed (#642). Its cached
+    /// folders come with it; with none cached they wait on the network,
+    /// which an account offline at launch never reaches. Counted from
+    /// launch, as before, a slow start (a login, a cache brought up to date
+    /// after an upgrade) ran the time out before any account was listed.
+    pub(super) fn wait_for_start(&mut self, sender: &ComponentSender<Self>) {
+        let Some(StartTarget::Inbox(email) | StartTarget::Folder(email, _)) = &self.start else {
+            return;
+        };
+        let bare = self
+            .sections
+            .iter()
+            .any(|s| s.account.email.eq_ignore_ascii_case(email) && s.folders.is_empty());
+        if self.start_wait || !bare {
+            return;
+        }
+        self.start_wait = true;
+        let s = sender.input_sender().clone();
+        gtk::glib::timeout_add_seconds_local_once(5, move || {
+            let _ = s.send(SidebarInput::DropStart);
+        });
     }
 
     pub(super) fn on_reannounce(&mut self, sender: ComponentSender<Self>) {
@@ -560,6 +607,13 @@ impl Sidebar {
     }
 
     pub(super) fn on_mirror_selection(&mut self, sel: Sel) {
+        // Contacts opened: on the book or group its page shows, and a book
+        // already lit stays so.
+        let sel = match sel {
+            Sel::Contacts if self.selected.is_contacts() => return,
+            Sel::Contacts => self.contacts_sel(),
+            sel => sel,
+        };
         if self.selected != sel {
             self.selected = sel.clone();
             self.quiet.set(true);

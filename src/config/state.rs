@@ -26,6 +26,14 @@ pub(super) struct StateFile {
     /// launch starts there instead of failing its way down the ladder.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     fetch_modes: std::collections::BTreeMap<String, String>,
+    /// When each account's server last rejected the list-preview items, in
+    /// seconds since the epoch, by email. A rejection is believed for
+    /// [`PREVIEW_RECHECK_SECS`] and then tried again: one that came from a
+    /// single odd message, or a server since fixed, otherwise cost the
+    /// account its previews for good. A "no-previews" mode with no time
+    /// here is from before this was kept, and is tried again too.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    previews_rejected_at: std::collections::BTreeMap<String, i64>,
     /// Expanded attachment-drawer height in px (the dragged split).
     #[serde(default = "default_drawer_height")]
     drawer_height: i32,
@@ -38,9 +46,10 @@ pub(super) struct StateFile {
     /// Attachments gallery shows a table instead of the thumbnail grid.
     #[serde(default)]
     gallery_table_view: bool,
-    /// Attachments gallery thumbnail cell width in px.
-    #[serde(default = "default_gallery_thumb_width")]
-    pub(super) gallery_thumb_width: i32,
+    /// How many thumbnails the attachments gallery puts in a row, at
+    /// most (a narrow window fits fewer).
+    #[serde(default = "default_gallery_columns")]
+    pub(super) gallery_columns: u32,
     /// Attachments gallery sort criterion (the sort dropdown's row index).
     #[serde(default)]
     gallery_sort: u32,
@@ -63,9 +72,19 @@ pub(super) struct StateFile {
     /// The list's height with the reader below it (#475).
     #[serde(default = "default_list_pane_height")]
     list_pane_height: i32,
+    /// The list's share of the window beside the reader and above it, for
+    /// `list_follows_window` (#648). 0 until worked out from the size.
+    #[serde(default)]
+    list_pane_width_share: f64,
+    #[serde(default)]
+    list_pane_height_share: f64,
     /// Contacts view: the contact-list pane's width in px.
     #[serde(default = "default_contacts_pane_width")]
     contacts_pane_width: i32,
+    /// What the docked sidebar's dragged edge adds to its usual width, in
+    /// px (#769). 0 = never dragged.
+    #[serde(default)]
+    sidebar_extra_width: i32,
     /// The About window's height, remembering the user's vertical resize.
     /// (The settings window's is fixed since its two-pane layout, #141; an
     /// old `prefs_height` key in the file is ignored.)
@@ -218,9 +237,14 @@ fn default_drawer_height() -> i32 {
     160
 }
 
-pub(super) fn default_gallery_thumb_width() -> i32 {
-    230
+/// The size slider's middle: as many columns again to either side,
+/// down to one.
+pub(super) fn default_gallery_columns() -> u32 {
+    6
 }
+
+/// The most thumbnails the attachments gallery puts in a row.
+pub(crate) const GALLERY_COLUMNS_MAX: u32 = 11;
 
 pub(super) fn state_path() -> Option<PathBuf> {
     config_file("state.toml")
@@ -298,9 +322,22 @@ pub(crate) fn save_unread_seen(seen: &std::collections::BTreeMap<String, u32>) {
 
 /// Change one thing in state.toml.
 fn update_state(change: impl FnOnce(&mut StateFile)) {
+    edit_state(|s| {
+        change(s);
+        true
+    });
+}
+
+/// Change state.toml when `change` says it changed something. One change
+/// at a time: a worker thread saves here too (`save_fetch_mode`), and two
+/// read-modify-writes that overlap would lose one of them (#642).
+fn edit_state(change: impl FnOnce(&mut StateFile) -> bool) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut s = load_state();
-    change(&mut s);
-    save_state(&s);
+    if change(&mut s) {
+        save_state(&s);
+    }
 }
 
 fn save_state(state: &StateFile) {
@@ -327,18 +364,19 @@ pub(crate) fn load_last_view() -> (Option<LastView>, String) {
 /// Record the view just opened, unless it is the one already recorded:
 /// this runs on every folder switch.
 pub(crate) fn save_last_view(view: LastView) {
-    let mut s = load_state();
-    let account = if view.email.is_empty() {
-        s.last_account.clone()
-    } else {
-        view.email.clone()
-    };
-    if s.last_view.as_ref() == Some(&view) && s.last_account == account {
-        return;
-    }
-    s.last_view = Some(view);
-    s.last_account = account;
-    save_state(&s);
+    edit_state(|s| {
+        let account = if view.email.is_empty() {
+            s.last_account.clone()
+        } else {
+            view.email.clone()
+        };
+        if s.last_view.as_ref() == Some(&view) && s.last_account == account {
+            return false;
+        }
+        s.last_view = Some(view);
+        s.last_account = account;
+        true
+    });
 }
 
 /// Whether the welcome wizard has been completed before.
@@ -347,11 +385,7 @@ pub(crate) fn wizard_completed() -> bool {
 }
 
 pub(crate) fn mark_wizard_completed() {
-    let mut s = load_state();
-    if !s.wizard_completed {
-        s.wizard_completed = true;
-        save_state(&s);
-    }
+    edit_state(|s| !std::mem::replace(&mut s.wizard_completed, true));
 }
 
 /// The runtime commit WebKit's font fallback was settled under (#296).
@@ -360,12 +394,14 @@ pub(crate) fn load_web_font_fallback() -> Option<String> {
 }
 
 pub(crate) fn save_web_font_fallback(runtime: Option<&str>) {
-    let mut s = load_state();
     let runtime = runtime.map(str::to_string);
-    if s.web_font_fallback != runtime {
+    edit_state(|s| {
+        if s.web_font_fallback == runtime {
+            return false;
+        }
         s.web_font_fallback = runtime;
-        save_state(&s);
-    }
+        true
+    });
 }
 
 /// The chosen app icon id, if one has been settled.
@@ -392,9 +428,7 @@ pub(crate) fn mint_keyring_help_dismissed() -> bool {
 
 /// Persist that the user dismissed the Mint keyring setup tip ("Don't show again").
 pub(crate) fn dismiss_mint_keyring_help() {
-    let mut state = load_state();
-    state.mint_keyring_help_dismissed = true;
-    save_state(&state);
+    update_state(|s| s.mint_keyring_help_dismissed = true);
 }
 
 /// Persisted state of the in-message attachment drawer.
@@ -440,13 +474,32 @@ pub(crate) fn load_drawer_state() -> DrawerState {
 
 /// The remembered summary-fetch mode for an account (#226), as
 /// (use ENVELOPE, preview items rejected). The default when nothing is known.
+/// A rejection older than [`PREVIEW_RECHECK_SECS`] is not reported, so the
+/// next launch asks for previews again.
 pub(crate) fn load_fetch_mode(email: &str) -> (bool, bool) {
-    fetch_mode_from_name(
-        load_state()
-            .fetch_modes
-            .get(&email.to_ascii_lowercase())
-            .map(String::as_str),
-    )
+    let s = load_state();
+    let key = email.to_ascii_lowercase();
+    let (envelope, rejected) = fetch_mode_from_name(s.fetch_modes.get(&key).map(String::as_str));
+    let at = s.previews_rejected_at.get(&key).copied();
+    (envelope, rejected && rejection_current(at, unix_now()))
+}
+
+/// How long a server's rejection of the preview items is believed: a week.
+/// A server that still rejects them costs one unreadable fetch and a
+/// reconnect a week, against a list without previews for good.
+pub(super) const PREVIEW_RECHECK_SECS: i64 = 7 * 24 * 60 * 60;
+
+/// Whether a rejection stamped at `at` still holds at `now`. A stamp from
+/// the future (the clock set back) counts by its distance too, so it cannot
+/// hold forever.
+pub(super) fn rejection_current(at: Option<i64>, now: i64) -> bool {
+    at.is_some_and(|t| now.abs_diff(t) < PREVIEW_RECHECK_SECS.unsigned_abs())
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// A fetch mode as state.toml names it, read back; the default for no name
@@ -476,20 +529,28 @@ pub(super) fn fetch_mode_name(use_envelope: bool, previews_rejected: bool) -> Op
 pub(crate) fn save_fetch_mode(email: &str, use_envelope: bool, previews_rejected: bool) {
     let mode = fetch_mode_name(use_envelope, previews_rejected);
     let key = email.to_ascii_lowercase();
-    let mut s = load_state();
-    let current = s.fetch_modes.get(&key).map(String::as_str);
-    if current == mode {
-        return;
-    }
-    match mode {
-        Some(m) => {
-            s.fetch_modes.insert(key, m.to_string());
+    edit_state(|s| {
+        // A rejection is saved only when a fetch has just failed on the
+        // preview items, so its time is always now.
+        let stamped = if previews_rejected {
+            s.previews_rejected_at.insert(key.clone(), unix_now());
+            true
+        } else {
+            s.previews_rejected_at.remove(&key).is_some()
+        };
+        if s.fetch_modes.get(&key).map(String::as_str) == mode {
+            return stamped;
         }
-        None => {
-            s.fetch_modes.remove(&key);
+        match mode {
+            Some(m) => {
+                s.fetch_modes.insert(key, m.to_string());
+            }
+            None => {
+                s.fetch_modes.remove(&key);
+            }
         }
-    }
-    save_state(&s);
+        true
+    });
 }
 
 /// Persist whether the attachment drawer is collapsed.
@@ -513,12 +574,12 @@ pub(crate) fn save_drawer_sort_desc(desc: bool) {
 }
 
 /// The attachments gallery's remembered view settings:
-/// (table view, thumbnail width px, sort index).
-pub(crate) fn load_gallery_view() -> (bool, i32, u32) {
+/// (table view, thumbnails a row, sort index).
+pub(crate) fn load_gallery_view() -> (bool, u32, u32) {
     let s = load_state();
     (
         s.gallery_table_view,
-        s.gallery_thumb_width.clamp(140, 380),
+        s.gallery_columns.clamp(1, GALLERY_COLUMNS_MAX),
         s.gallery_sort,
     )
 }
@@ -528,9 +589,9 @@ pub(crate) fn save_gallery_table_view(table: bool) {
     update_state(|s| s.gallery_table_view = table);
 }
 
-/// Persist the attachments gallery's thumbnail width.
-pub(crate) fn save_gallery_thumb_width(width: i32) {
-    update_state(|s| s.gallery_thumb_width = width);
+/// Persist how many thumbnails the attachments gallery puts in a row.
+pub(crate) fn save_gallery_columns(columns: u32) {
+    update_state(|s| s.gallery_columns = columns);
 }
 
 /// Persist the attachments gallery's sort criterion (dropdown row index).
@@ -571,14 +632,14 @@ pub(crate) fn load_gallery_scope() -> (bool, bool, Vec<(u32, String, bool)>) {
 
 /// Persist the attachments gallery's folder scope.
 pub(crate) fn save_gallery_scope(archive: bool, other: bool, folders: &[(u32, String, bool)]) {
-    let mut s = load_state();
-    s.gallery_archive = archive;
-    s.gallery_other = other;
-    s.gallery_folders = folders
-        .iter()
-        .map(|(id, path, on)| encode_gallery_folder(*id, path, *on))
-        .collect();
-    save_state(&s);
+    update_state(|s| {
+        s.gallery_archive = archive;
+        s.gallery_other = other;
+        s.gallery_folders = folders
+            .iter()
+            .map(|(id, path, on)| encode_gallery_folder(*id, path, *on))
+            .collect();
+    });
 }
 
 /// The split-reply panel's dragged height; 0 when it has never been dragged
@@ -596,6 +657,18 @@ pub(crate) fn save_split_reply_height(height: i32) {
     update_state(|s| s.split_reply_height = height.clamp(220, 4000));
 }
 
+/// What the docked sidebar's dragged edge adds to its usual width.
+pub(crate) fn load_sidebar_extra_width() -> i32 {
+    load_state().sidebar_extra_width.clamp(0, SIDEBAR_EXTRA_MAX)
+}
+
+pub(crate) fn save_sidebar_extra_width(extra: i32) {
+    update_state(|s| s.sidebar_extra_width = extra.clamp(0, SIDEBAR_EXTRA_MAX));
+}
+
+/// A wider sidebar than any screen leaves room for is a broken file.
+const SIDEBAR_EXTRA_MAX: i32 = 4000;
+
 /// The About window's height: tall by default, remembering the user's own
 /// vertical resize across restarts.
 pub(crate) fn load_about_height() -> i32 {
@@ -611,18 +684,38 @@ pub(crate) fn load_list_pane_width() -> i32 {
     load_state().list_pane_width.clamp(290, 4000)
 }
 
-/// Persist the message-list pane's width (#28).
-pub(crate) fn save_list_pane_width(width: i32) {
-    update_state(|s| s.list_pane_width = width.clamp(290, 4000));
-}
-
 /// The list's height with the reader below it (#475).
 pub(crate) fn load_list_pane_height() -> i32 {
     load_state().list_pane_height.clamp(120, 4000)
 }
 
-pub(crate) fn save_list_pane_height(height: i32) {
-    update_state(|s| s.list_pane_height = height.clamp(120, 4000));
+/// The list's share of the split beside the reader and above it (#648).
+pub(crate) fn load_list_pane_shares() -> (f64, f64) {
+    let s = load_state();
+    (
+        list_share(s.list_pane_width_share),
+        list_share(s.list_pane_height_share),
+    )
+}
+
+/// A share the list can have: anything else is not worked out yet.
+pub(super) fn list_share(value: f64) -> f64 {
+    if (0.05..=0.95).contains(&value) {
+        value
+    } else {
+        0.0
+    }
+}
+
+/// The list's width and height as the user dragged them (#28, #475), and
+/// the share of the window each was (#648).
+pub(crate) fn save_list_split(width: i32, height: i32, width_share: f64, height_share: f64) {
+    update_state(|s| {
+        s.list_pane_width = width.clamp(290, 4000);
+        s.list_pane_height = height.clamp(120, 4000);
+        s.list_pane_width_share = list_share(width_share);
+        s.list_pane_height_share = list_share(height_share);
+    });
 }
 
 /// The contacts view's remembered list-pane width (280 is also its floor).

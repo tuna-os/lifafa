@@ -158,10 +158,33 @@ fn highlight_emoji_and_bare_urls() {
 }
 
 #[test]
+fn handles_become_links_and_read_back_bare() {
+    // #653: `@foo@bar.io` linked `@foo` as an email address.
+    let html = to_html("mastodon @foo@bar.io, matrix @foo:bar.net");
+    has(&html, "href=\"https://bar.io/@foo\"");
+    has(&html, "href=\"https://matrix.to/#/@foo:bar.net\"");
+    assert!(!html.contains("mailto:"));
+    assert_eq!(
+        from_html("<p><a href=\"https://bar.io/@foo\">@foo@bar.io</a></p>"),
+        "@foo@bar.io"
+    );
+}
+
+#[test]
 fn a_url_keeps_the_sentence_punctuation_out_of_the_link() {
     let html = to_html("Read https://example.com/page, then stop.");
     has(&html, "href=\"https://example.com/page\"");
     has(&html, ", then stop.");
+}
+
+#[test]
+fn a_link_ends_where_japanese_starts_684() {
+    let html = to_html("詳細はhttps://example.jp/pageも見てください。");
+    has(&html, "詳細は<a href=\"https://example.jp/page\">");
+    has(&html, "</a>も見てください。");
+    let html = to_html("連絡はwww.example.co.jpまで");
+    has(&html, "href=\"https://www.example.co.jp\"");
+    has(&html, "</a>まで");
 }
 
 #[test]

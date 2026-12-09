@@ -47,7 +47,7 @@ impl SystemPage {
                     #[name = "language_row"]
                     adw::ComboRow {
                         set_title: &i18n("Language"),
-                        set_subtitle: &i18n("Applies after a restart."),
+                        set_subtitle: &i18n("Applies after app restarts."),
                         connect_selected_notify[sender] => move |row| {
                             sender.input(PrefInput::ChangeLanguage(row.selected()));
                         },
@@ -158,6 +158,18 @@ impl SystemPage {
                         },
                     },
 
+                    // Read and written here alone: the app looks at the
+                    // file each time it would check or alert.
+                    adw::SwitchRow {
+                        set_title: &i18n("Check for updates"),
+                        set_subtitle: &i18n("Asks the server this copy was installed from, once a day."),
+                        set_visible: crate::desktop::updates::Install::detect().is_some(),
+                        set_active: crate::config::update_checks_on(),
+                        connect_active_notify => move |row| {
+                            crate::config::save_update_checks(row.is_active());
+                        },
+                    },
+
                     adw::ActionRow {
                         set_title: &i18n("Export log"),
                         set_subtitle: &i18n("For bug reports. Addresses are cut to their domain for privacy."),
@@ -193,7 +205,7 @@ impl SystemPage {
                     #[name = "keep_downloads_row"]
                     adw::ComboRow {
                         set_title: &i18n("Keep downloaded mail"),
-                        set_subtitle: &i18n("Mail inside an account's offline period is kept."),
+                        set_subtitle: &i18n("Mail inside an account’s offline period is kept."),
                         connect_selected_notify[sender] => move |row| {
                             sender.input(PrefInput::ChangeKeepDownloads(row.selected()));
                         },

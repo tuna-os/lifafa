@@ -7,6 +7,7 @@ use crate::i18n::i18n;
 use crate::worker::compose::build::restore_msgid_case;
 use crate::worker::lane::{related_from_cache, serve_cached_body, thread_summaries_with_members};
 use crate::worker::outbox::{delete_queued, emit_outbox, schedule_send, send_failed};
+use crate::worker::preempt::yield_to_queued_reader;
 use crate::worker::{offline_text, MailRequest, WorkerEvent};
 
 impl<E: Emit> ImapWorker<E> {
@@ -35,9 +36,16 @@ impl<E: Emit> ImapWorker<E> {
         let Some(pending_bodies) = self.serve_from_cache(&req) else {
             return;
         };
-        let Some(req) = self.ensure_session(req).await else {
+        let had_session = self.session.is_some();
+        let Some(mut req) = self.ensure_session(req).await else {
             return;
         };
+        if !had_session {
+            let Some(r) = yield_to_queued_reader(req, &mut self.rx, &mut self.backlog) else {
+                return;
+            };
+            req = r;
+        }
 
         // A background resync keeps quiet and leaves IDLE/watching alone.
         let background = matches!(req, MailRequest::SyncFolder { .. });
@@ -209,6 +217,44 @@ impl<E: Emit> ImapWorker<E> {
                 folder_id: *folder_id,
             });
         }
+        // A sweep's chunk not stored: the app stops the sweep rather than
+        // wait on it for ever.
+        if let MailRequest::SetFlags {
+            path, uids, flag, ..
+        } = &req
+        {
+            emit(WorkerEvent::FlagsSettled {
+                path: path.clone(),
+                uids: uids.clone(),
+                flag: *flag,
+                ok: false,
+            });
+        }
+        if let MailRequest::SetKeywordMany {
+            path,
+            uids,
+            keyword,
+            ..
+        } = &req
+        {
+            emit(WorkerEvent::TagsSettled {
+                path: path.clone(),
+                uids: uids.clone(),
+                keyword: keyword.clone(),
+                ok: false,
+            });
+        }
+        // The same for a chunk of a big move or erase.
+        if let MailRequest::MoveMessages { path, uids, .. }
+        | MailRequest::MarkHamMany { path, uids, .. }
+        | MailRequest::PurgeMessages { path, uids } = &req
+        {
+            emit(WorkerEvent::BulkSettled {
+                path: path.clone(),
+                uids: uids.clone(),
+                ok: false,
+            });
+        }
         // A message sent or scheduled with the server out of reach
         // waits in the Outbox; dropped here it was lost (#442).
         if let MailRequest::Send {
@@ -277,7 +323,11 @@ impl<E: Emit> ImapWorker<E> {
                 uid,
             } => self.on_load_body(message_id, path, uid).await,
             MailRequest::LoadBodies { path, .. } => self.on_load_bodies(path, pending_bodies).await,
-            MailRequest::LoadSource { path, uid, .. } => self.on_load_source(path, uid).await,
+            MailRequest::LoadSource {
+                message_id,
+                path,
+                uid,
+            } => self.on_load_source(message_id, path, uid).await,
             MailRequest::LoadAttachments {
                 message_id,
                 path,
@@ -285,6 +335,12 @@ impl<E: Emit> ImapWorker<E> {
                 download: _,
             } => self.on_load_attachments(message_id, path, uid).await,
             MailRequest::SetSeen { path, uid, seen } => self.on_set_seen(path, uid, seen).await,
+            MailRequest::SetFlags {
+                path,
+                uids,
+                flag,
+                on,
+            } => self.on_set_flags(path, uids, flag, on).await,
             MailRequest::SetFlagged { path, uid, flagged } => {
                 self.on_set_flagged(path, uid, flagged).await
             }
@@ -296,6 +352,16 @@ impl<E: Emit> ImapWorker<E> {
                 add,
             } => {
                 self.on_set_keyword(path, uid, message_id, keyword, add)
+                    .await
+            }
+            MailRequest::SetKeywordMany {
+                path,
+                uids,
+                message_ids,
+                keyword,
+                add,
+            } => {
+                self.on_set_keyword_many(path, uids, message_ids, keyword, add)
                     .await
             }
             MailRequest::MarkAllRead { folder_id, path } => {
@@ -317,8 +383,11 @@ impl<E: Emit> ImapWorker<E> {
                 self.on_mark_ham_many(path, uids, dest).await
             }
             MailRequest::ExportRaw {
-                token, path, uid, ..
-            } => self.on_export_raw(token, path, uid).await,
+                token,
+                path,
+                uid,
+                for_reader,
+            } => self.on_export_raw(token, path, uid, for_reader).await,
             MailRequest::ImportRaw {
                 token,
                 path,
@@ -348,6 +417,7 @@ impl<E: Emit> ImapWorker<E> {
             }
             MailRequest::FindKeywords => self.on_find_keywords().await,
             MailRequest::Quota => self.on_quota().await,
+            MailRequest::CountFolder { path } => self.on_count_folder(path).await,
             // Only On This Computer imports mail (#552).
             MailRequest::ImportMail { .. } => After::Done,
             MailRequest::RefreshKeywords { keywords } => self.on_refresh_keywords(keywords).await,

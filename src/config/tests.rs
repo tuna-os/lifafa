@@ -27,7 +27,8 @@ fn unified_placements_move_out() {
 }
 
 /// Contacts moves to the footer once, from wherever it was put
-/// unless it was off; afterwards it stays where it is put.
+/// unless it was off; afterwards it stays where it is put. Off becomes the
+/// switch, off, with Contacts back in the footer for when it is on.
 #[test]
 fn contacts_moves_to_the_footer_once() {
     use super::SectionPlacement::*;
@@ -38,9 +39,44 @@ fn contacts_moves_to_the_footer_once() {
     file.contacts_placement = BelowAccounts;
     super::apply_new_defaults(&mut file);
     assert_eq!(file.contacts_placement, BelowAccounts);
+    assert!(file.contacts_enabled);
     let mut off: PrivacyFile = toml::from_str("contacts_placement = \"off\"\n").unwrap();
     super::apply_new_defaults(&mut off);
-    assert_eq!(off.contacts_placement, Off);
+    assert_eq!(off.contacts_placement, Footer);
+    assert!(!off.contacts_enabled);
+    assert!(!super::apply_new_defaults(&mut off));
+}
+
+/// Favorites, Filters or Tags placed Off becomes its switch, off, and
+/// the placement goes back above the accounts.
+#[test]
+fn a_section_placed_off_becomes_its_switch() {
+    use super::SectionPlacement::*;
+    let mut file: PrivacyFile =
+        toml::from_str("tags_placement = \"off\"\nfavorites_placement = \"below_accounts\"\n")
+            .unwrap();
+    assert!(super::apply_new_defaults(&mut file));
+    assert_eq!(file.tags_placement, AboveAccounts);
+    assert!(!file.tags_enabled);
+    assert_eq!(file.favorites_placement, BelowAccounts);
+    assert!(file.favorites_enabled && file.filters_enabled);
+}
+
+/// The account rail comes on once for a file from before it; afterwards
+/// it stays as it is set, and a new install starts with it.
+#[test]
+fn the_account_rail_comes_on_once() {
+    let mut old: PrivacyFile = toml::from_str("show_accounts = true\n").unwrap();
+    assert!(super::apply_new_defaults(&mut old));
+    assert!(old.account_rail);
+    old.account_rail = false;
+    assert!(!super::apply_new_defaults(&mut old));
+    assert!(!old.account_rail);
+    let mut had_it: PrivacyFile = toml::from_str("account_rail = true\n").unwrap();
+    super::apply_new_defaults(&mut had_it);
+    assert!(had_it.account_rail);
+    let fresh = PrivacyFile::default();
+    assert!(fresh.account_rail);
 }
 
 /// The keyring thread runs what is queued in order, a call made from
@@ -245,11 +281,18 @@ fn a_missing_state_file_falls_back_to_the_declared_defaults() {
     let fresh: StateFile = toml::from_str("").expect("an empty state document must parse");
     assert!(fresh.gallery_archive);
     assert!(fresh.gallery_other);
-    assert_eq!(
-        fresh.gallery_thumb_width,
-        super::default_gallery_thumb_width()
-    );
+    assert_eq!(fresh.gallery_columns, super::default_gallery_columns());
     assert_eq!(fresh.list_pane_width, super::default_list_pane_width());
+}
+
+/// A share of the window the list cannot have reads as none, and the list
+/// keeps its width instead (#648).
+#[test]
+fn a_list_share_out_of_range_reads_as_unset() {
+    assert_eq!(super::list_share(0.4), 0.4);
+    for bad in [0.0, 0.01, 0.99, 1.4, -0.3, f64::NAN] {
+        assert_eq!(super::list_share(bad), 0.0, "{bad}");
+    }
 }
 
 #[test]
@@ -304,6 +347,36 @@ fn aliases_can_carry_their_own_smtp() {
         alias.smtp_password.is_empty(),
         "passwords live in the keyring"
     );
+}
+
+#[test]
+fn an_alias_server_saves_switch_round_trips() {
+    let toml_in = r#"
+        [[accounts]]
+        name = "Ann"
+        email = "ann@example.org"
+        imap_host = "imap.example.org"
+        username = "ann"
+
+        [[accounts.aliases]]
+        identity = "ann@work.org"
+        smtp_host = "smtp.work.org"
+        smtp_username = "ann"
+        server_saves_sent = true
+
+        [[accounts.aliases]]
+        identity = "ann@home.org"
+        smtp_host = "smtp.home.org"
+        smtp_username = "ann"
+        "#;
+    let cfg: ConfigFile = toml::from_str(toml_in).unwrap();
+    // A config from before #647 has no key: Hylki keeps filing the copy.
+    assert!(cfg.accounts[0].aliases[0].server_saves_sent);
+    assert!(!cfg.accounts[0].aliases[1].server_saves_sent);
+    let out = toml::to_string_pretty(&cfg).unwrap();
+    assert_eq!(out.matches("server_saves_sent").count(), 1, "{out}");
+    let back: ConfigFile = toml::from_str(&out).unwrap();
+    assert!(back.accounts[0].aliases[0].server_saves_sent);
 }
 
 #[test]
@@ -525,4 +598,35 @@ fn accepted_keys_keep_the_address_with_the_fingerprint() {
     // Another key for the address is not the one accepted.
     assert!(!file.keys.contains(&key("ada@example.org", "BBBB")));
     assert!(!file.keys.contains(&key("eve@example.org", "AAAA")));
+}
+
+/// A settings file is replaced whole (#642): a failed write leaves the old
+/// one as it was and no stray file beside it, and a file kept as a link
+/// stays a link.
+#[cfg(unix)]
+#[test]
+fn a_settings_file_is_replaced_whole() {
+    let dir = std::env::temp_dir().join(format!("hylki-replace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("state.toml");
+    std::fs::write(&file, "old").unwrap();
+
+    super::replace_file(&file, |tmp| std::fs::write(tmp, "new")).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+
+    let failed = super::replace_file(&file, |tmp| {
+        std::fs::write(tmp, "half")?;
+        Err(std::io::Error::other("disk full"))
+    });
+    assert!(failed.is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    let link = dir.join("window.toml");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    super::replace_file(&link, |tmp| std::fs::write(tmp, "through")).unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "through");
+    let _ = std::fs::remove_dir_all(&dir);
 }

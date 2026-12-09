@@ -1,5 +1,5 @@
-//! Settings → Message List: avatars, layout, preview lines, swipes and
-//! the single-line columns.
+//! Settings → Message List: layout, avatars and tags, search and the
+//! selection bar, swipes, hover actions and the single-line columns.
 
 use adw::prelude::*;
 
@@ -13,16 +13,20 @@ pub(in crate::ui::preferences) struct ListPage {
     pub(in crate::ui::preferences) avatars_row: adw::SwitchRow,
     pub(in crate::ui::preferences) own_mailbox_face_row: adw::SwitchRow,
     pub(in crate::ui::preferences) list_layout_row: adw::ComboRow,
+    pub(in crate::ui::preferences) list_follows_window_row: adw::SwitchRow,
     pub(in crate::ui::preferences) preview_lines_row: adw::ComboRow,
     pub(in crate::ui::preferences) group_by_date_row: adw::SwitchRow,
     pub(in crate::ui::preferences) pills_below_row: adw::SwitchRow,
     pub(in crate::ui::preferences) list_search_open_row: adw::SwitchRow,
     pub(in crate::ui::preferences) list_search_place_row: adw::ComboRow,
+    pub(in crate::ui::preferences) list_search_start_row: adw::ComboRow,
     pub(in crate::ui::preferences) list_bulk_place_row: adw::ComboRow,
     pub(in crate::ui::preferences) tag_row_tint_row: adw::SwitchRow,
     pub(in crate::ui::preferences) swipe_enabled_row: adw::SwitchRow,
     pub(in crate::ui::preferences) swipe_reversed_row: adw::SwitchRow,
     pub(in crate::ui::preferences) swipe_sensitivity_row: adw::SpinRow,
+    pub(in crate::ui::preferences) hover_actions_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) hover_editor_box: gtk::Box,
     pub(in crate::ui::preferences) columns_group: adw::PreferencesGroup,
     pub(in crate::ui::preferences) list_headings_row: adw::SwitchRow,
     pub(in crate::ui::preferences) list_fit_row: adw::SwitchRow,
@@ -36,33 +40,23 @@ impl ListPage {
                 add = &adw::PreferencesGroup {
                     set_title: &i18n("Message List"),
 
-                    #[name = "avatars_row"]
-                    adw::SwitchRow {
-                        set_title: &i18n("Show sender avatars"),
-                        connect_active_notify[sender] => move |row| {
-                            sender.input(PrefInput::ToggleAvatars(row.is_active()));
-                        },
-                    },
-
-                    // Your own mail (#189): its mailbox's
-                    // face, or the circle any sender gets.
-                    #[name = "own_mailbox_face_row"]
-                    adw::SwitchRow {
-                        // Kept current by update_view.
-                        set_sensitive: model.avatars,
-                        set_title: &i18n("Sent mail uses your account circle"),
-                        set_subtitle: &i18n("The account's picture or emoji, as in the sidebar."),
-                        connect_active_notify[sender] => move |row| {
-                            let _ = sender.output(PrefOutput::SetOwnMailboxFace(row.is_active()));
-                        },
-                    },
-
                     #[name = "list_layout_row"]
                     adw::ComboRow {
                         set_title: &i18n("Layout"),
                         set_subtitle: &i18n("Automatic uses single lines in wide windows."),
                         connect_selected_notify[sender] => move |row| {
                             sender.input(PrefInput::ChangeListLayout(row.selected()));
+                        },
+                    },
+
+                    // The list's width, or its share of the window,
+                    // as the window resizes (#648).
+                    #[name = "list_follows_window_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Resize the list with the window"),
+                        set_subtitle: &i18n("Off, it keeps its width and the reader resizes."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetListFollowsWindow(row.is_active()));
                         },
                     },
 
@@ -82,6 +76,31 @@ impl ListPage {
                             let _ = sender.output(PrefOutput::SetGroupByDate(row.is_active()));
                         },
                     },
+                },
+
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Avatars and Tags"),
+
+                    #[name = "avatars_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Show sender avatars"),
+                        connect_active_notify[sender] => move |row| {
+                            sender.input(PrefInput::ToggleAvatars(row.is_active()));
+                        },
+                    },
+
+                    // Your own mail (#189): its mailbox's
+                    // face, or the circle any sender gets.
+                    #[name = "own_mailbox_face_row"]
+                    adw::SwitchRow {
+                        // Kept current by update_view.
+                        set_sensitive: model.avatars,
+                        set_title: &i18n("Sent mail uses your account circle"),
+                        set_subtitle: &i18n("The account’s picture or emoji, as in the sidebar."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetOwnMailboxFace(row.is_active()));
+                        },
+                    },
 
                     #[name = "pills_below_row"]
                     adw::SwitchRow {
@@ -91,6 +110,19 @@ impl ListPage {
                             let _ = sender.output(PrefOutput::SetPillsBelow(row.is_active()));
                         },
                     },
+
+                    #[name = "tag_row_tint_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Tint tagged messages"),
+                        set_subtitle: &i18n("In the color of its first tag."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetTagRowTint(row.is_active()));
+                        },
+                    },
+                },
+
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Search and Selection"),
 
                     #[name = "list_search_open_row"]
                     adw::SwitchRow {
@@ -108,6 +140,14 @@ impl ListPage {
                         },
                     },
 
+                    #[name = "list_search_start_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Search starts in"),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeSearchStart(row.selected()));
+                        },
+                    },
+
                     #[name = "list_bulk_place_row"]
                     adw::ComboRow {
                         set_title: &i18n("Selection bar position"),
@@ -115,15 +155,10 @@ impl ListPage {
                             let _ = sender.output(PrefOutput::SetListBulkBarBottom(row.selected() == 1));
                         },
                     },
+                },
 
-                    #[name = "tag_row_tint_row"]
-                    adw::SwitchRow {
-                        set_title: &i18n("Tint tagged messages"),
-                        set_subtitle: &i18n("In the color of its first tag."),
-                        connect_active_notify[sender] => move |row| {
-                            let _ = sender.output(PrefOutput::SetTagRowTint(row.is_active()));
-                        },
-                    },
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Swipe Actions"),
 
                     #[name = "swipe_enabled_row"]
                     adw::SwitchRow {
@@ -155,6 +190,37 @@ impl ListPage {
                         },
                     },
 
+                },
+
+                // The buttons a row shows on hover: a preview row to
+                // drop chips on and a pool, filled in init.
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Hover Actions"),
+
+                    #[name = "hover_actions_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Show actions on hover"),
+                        connect_active_notify[sender] => move |row| {
+                            sender.input(PrefInput::ToggleHoverActions(row.is_active()));
+                        },
+                    },
+
+                    #[name = "hover_editor_box"]
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Vertical,
+                        set_spacing: 12,
+                        // Clear of the switch's card above.
+                        set_margin_top: 12,
+                        // Kept current by update_view.
+                        set_sensitive: model.hover_actions,
+
+                        gtk::Button {
+                            set_label: &i18n("Restore Defaults"),
+                            set_halign: gtk::Align::End,
+                            set_valign: gtk::Align::Center,
+                            connect_clicked => PrefInput::HoverRestore,
+                        },
+                    },
                 },
 
                 // The single-line list's columns (#334): two
@@ -207,16 +273,20 @@ impl ListPage {
             avatars_row,
             own_mailbox_face_row,
             list_layout_row,
+            list_follows_window_row,
             preview_lines_row,
             group_by_date_row,
             pills_below_row,
             list_search_open_row,
             list_search_place_row,
+            list_search_start_row,
             list_bulk_place_row,
             tag_row_tint_row,
             swipe_enabled_row,
             swipe_reversed_row,
             swipe_sensitivity_row,
+            hover_actions_row,
+            hover_editor_box,
             columns_group,
             list_headings_row,
             list_fit_row,
@@ -231,6 +301,7 @@ impl ListPage {
         self.swipe_reversed_row.set_sensitive(model.swipe_enabled);
         self.swipe_sensitivity_row
             .set_sensitive(model.swipe_enabled);
+        self.hover_editor_box.set_sensitive(model.hover_actions);
         self.columns_group.set_sensitive(model.list_single_possible);
     }
 }

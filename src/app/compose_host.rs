@@ -4,7 +4,9 @@ use adw::prelude::*;
 use relm4::prelude::*;
 
 use crate::config;
+use crate::models::Message;
 use crate::ui::compose::{Compose, ComposeInput, ComposePrefill};
+use crate::ui::cover_slot;
 use crate::ui::message_list::MessageListInput;
 use crate::ui::message_view::MessageViewInput;
 
@@ -38,8 +40,9 @@ pub(super) struct ReaderCompose {
     /// The message a split reply answers, by (account, id): its card in the
     /// reader is the one the reply was opened from.
     pub(super) answering: Option<(u32, u32)>,
-    /// A draft opened by selecting its row, which the list keeps selected.
-    pub(super) list_draft: bool,
+    /// A draft opened by selecting its row, which the list keeps selected,
+    /// by (account, id).
+    pub(super) list_draft: Option<(u32, u32)>,
 }
 
 /// A composer's id and its component.
@@ -127,7 +130,7 @@ impl AppModel {
             // Without this the hidden, pane-covering revealer keeps
             // swallowing every click and scroll over the pane beneath.
             r.set_can_target(false);
-            r.set_child(None::<&gtk::Widget>);
+            cover_slot::set_child(r, None);
         }
         // In-flow (not overlay) slot: no click-swallowing to disarm. Settle
         // any running slide, then remember the height the user dragged the
@@ -168,17 +171,17 @@ impl AppModel {
             &self.reader_compose_revealer,
             &self.contacts_compose_revealer,
         ] {
-            let Some(child) = r.child() else { continue };
+            let Some(child) = cover_slot::child(r) else { continue };
             r.set_can_target(false);
             if !r.reveals_child() {
-                r.set_child(None::<&gtk::Widget>);
+                cover_slot::set_child(r, None);
                 continue;
             }
             r.set_reveal_child(false);
             let r2 = r.clone();
             gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(340), move || {
-                if r2.child().as_ref() == Some(&child) && !r2.reveals_child() {
-                    r2.set_child(None::<&gtk::Widget>);
+                if cover_slot::child(&r2).as_ref() == Some(&child) && !r2.reveals_child() {
+                    cover_slot::set_child(&r2, None);
                 }
             });
         }
@@ -278,6 +281,25 @@ impl AppModel {
         }
     }
 
+    /// The draft open from its row left its folder (deleted, moved): its
+    /// editor goes without saving, or the save would bring it back (#392).
+    pub(super) fn close_gone_draft(&mut self, m: &Message) {
+        let gone = Some((m.account_id, m.id));
+        let Some(r) = self
+            .reader_compose
+            .take_if(|r| r.window.is_none() && r.list_draft == gone)
+        else {
+            return;
+        };
+        self.compose_history = (None, None);
+        self.refresh_undo_menu();
+        self.animate_cover_close();
+        self.reader_overflow_btn
+            .set_visible(self.reader_overflow_wanted());
+        r.controller.emit(ComposeInput::Discard);
+        self.draining_composers.push((r.id, r.controller));
+    }
+
     /// Promote the reader's inline pane to a window, or collapse a window back
     /// inline — reparenting the live pane so the editor state survives the move.
     fn toggle_compose_window(&mut self, id: u32, sender: &ComponentSender<Self>) {
@@ -308,7 +330,7 @@ impl AppModel {
                 widget.add_css_class("inline-compose-surface");
                 self.reader_overflow_btn.set_visible(false);
                 let slot = self.compose_slot();
-                slot.set_child(Some(&widget));
+                cover_slot::set_child(slot, Some(widget.upcast_ref()));
                 slot.set_can_target(true);
                 let s = slot.clone();
                 gtk::glib::idle_add_local_once(move || s.set_reveal_child(true));
@@ -343,7 +365,7 @@ impl AppModel {
                     // over a reader that says no draft is selected, and a
                     // click on it, being no change, opens nothing. Saving
                     // gives the draft a new row anyway.
-                    if r.list_draft {
+                    if r.list_draft.is_some() {
                         self.message_list.emit(MessageListInput::ClearSelection);
                     }
                     // A sent split reply turns into its card; cancel, and
@@ -459,7 +481,11 @@ impl AppModel {
             self.reader_split_top.set_visible(false);
             let overlay = gtk::Overlay::new();
             overlay.set_child(Some(split));
-            overlay.add_overlay(&self.reader_compose_revealer);
+            cover_slot::mount(
+                &overlay,
+                &self.reader_compose_revealer,
+                Some(widgets.reader_bin.upcast_ref()),
+            );
             // Over everything: the send morph's stage covers the whole pane.
             overlay.add_overlay(&self.send_morph);
             widgets.reader_bin.set_child(Some(&overlay));

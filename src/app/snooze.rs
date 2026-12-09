@@ -240,7 +240,7 @@ impl AppModel {
         let messages = if messages.len() > 1 {
             messages
         } else {
-            self.reply_target().into_iter().collect()
+            self.reply_target_owned().into_iter().collect()
         };
         self.apply_snooze(action, messages);
     }
@@ -281,6 +281,26 @@ impl AppModel {
         {
             Some(o) => *o = s,
             None => self.snoozed.push(s),
+        }
+    }
+
+    /// [`record_snooze`](Self::record_snooze) for many at once, the list
+    /// searched once.
+    fn record_snoozes(&mut self, records: Vec<Snooze>) {
+        let mut at: HashMap<(String, String), usize> = self
+            .snoozed
+            .iter()
+            .enumerate()
+            .map(|(i, o)| ((o.account.clone(), o.message_id.clone()), i))
+            .collect();
+        for s in records {
+            match at.get(&(s.account.clone(), s.message_id.clone())) {
+                Some(i) => self.snoozed[*i] = s,
+                None => {
+                    at.insert((s.account.clone(), s.message_id.clone()), self.snoozed.len());
+                    self.snoozed.push(s);
+                }
+            }
         }
     }
 
@@ -372,23 +392,13 @@ impl AppModel {
         }
     }
 
-    /// The unified rows asked for: Focus Mode's while it is on, else the
-    /// setting's.
-    pub(super) fn unified_kinds_wanted(&self) -> config::UnifiedKinds {
-        if self.focus.enabled {
-            self.focus.unified
-        } else {
-            self.unified_kinds
-        }
-    }
-
     /// The unified rows the sidebar lists: those switched on, Snoozed only
     /// while mail of an account in the unified section is snoozed (#542),
     /// as Filters and Tags show only with a rule or a tag to list. Snoozed
     /// means a Snoozed folder the server says holds mail, whoever put it
     /// there, or a snooze made here that no recount has seen land yet.
     pub(super) fn unified_kinds_listed(&self) -> config::UnifiedKinds {
-        let mut kinds = self.unified_kinds_wanted();
+        let mut kinds = self.unified_kinds;
         let recorded = self.snoozed.iter().any(|s| {
             self.account_id_by_email(&s.account)
                 .is_some_and(|id| self.in_unified(id))
@@ -453,6 +463,14 @@ impl AppModel {
         // (account, source) → (Snoozed folder, uids, rows for undo)
         let mut groups: MoveGroups = HashMap::new();
         let mut leaving = Vec::new();
+        // Where each snoozed message goes back to, looked up once rather
+        // than searched for each of thousands.
+        let back_to: HashMap<(String, String), String> = self
+            .snoozed
+            .iter()
+            .map(|s| ((s.account.clone(), s.message_id.clone()), s.folder.clone()))
+            .collect();
+        let mut records = Vec::new();
         for m in &messages {
             let Some(key) = self.move_key(m).filter(|_| self.snoozable(m)) else {
                 continue;
@@ -464,14 +482,12 @@ impl AppModel {
                 continue;
             };
             if self.folder_kind(m.account_id, m.folder_id) == Some(FolderKind::Snoozed) {
-                let back = self
-                    .snoozed
-                    .iter()
-                    .find(|s| s.account == account && s.message_id == key)
-                    .map(|s| s.folder.clone())
+                let back = back_to
+                    .get(&(account.clone(), key.clone()))
+                    .cloned()
                     .or_else(|| self.inbox_of(m.account_id).map(|f| f.path.clone()));
                 if let Some(folder) = back {
-                    self.record_snooze(Snooze {
+                    records.push(Snooze {
                         account,
                         message_id: key,
                         until,
@@ -486,7 +502,7 @@ impl AppModel {
             let Some(dest) = self.folder_path_for(m.account_id, FolderKind::Snoozed) else {
                 continue;
             };
-            self.record_snooze(Snooze {
+            records.push(Snooze {
                 account,
                 message_id: key,
                 until,
@@ -502,17 +518,10 @@ impl AppModel {
             slot.2.push(m.clone());
             leaving.push(m.clone());
         }
-        self.bulk_pending += groups.len();
+        self.record_snoozes(records);
         for ((account_id, src), (dest, uids, rows)) in groups {
             self.push_undo_move_as(account_id, i18n("Snooze"), &dest, &src, rows);
-            self.send_to(
-                account_id,
-                MailRequest::MoveMessages {
-                    path: src,
-                    uids,
-                    dest,
-                },
-            );
+            self.start_move_sweep(account_id, src, uids, Some(dest), false);
         }
         self.update_busy_indicator();
         self.take_off_list(leaving);
@@ -527,11 +536,8 @@ impl AppModel {
             return;
         }
         let moving: HashSet<(u32, u32)> = leaving.iter().map(|m| (m.account_id, m.id)).collect();
-        let removed_ids: Vec<u32> = leaving
-            .iter()
-            .filter(|m| self.discard_moved(m, &moving))
-            .map(|m| m.id)
-            .collect();
+        let leaving: Vec<&Message> = leaving.iter().collect();
+        let removed_ids = self.discard_moved_many(&leaving, &moving);
         self.message_list
             .emit(MessageListInput::RemoveMany(removed_ids));
         self.push_unread_counts();

@@ -16,17 +16,22 @@ mod cloud;
 mod format;
 mod history;
 mod host;
+mod key_status;
 mod keys;
 mod merge;
 mod merge_fields;
 mod messages;
 mod model;
+mod pgp_check;
+mod pgp_key_choice;
 mod send;
 mod send_menu;
 mod setup;
 mod showcase;
 mod signature;
+mod smime;
 mod subject;
+mod subject_check;
 mod suggest;
 mod template;
 #[cfg(test)]
@@ -38,8 +43,8 @@ mod types;
 
 use cloud::not_signed_in;
 pub(crate) use format::forget_zoom;
-use format::{markdown_body, session_zoom, zoom_chip, SHOWCASE_PLAIN_LOG};
-use host::{fold_on_first_map, pgp_tooltip, set_toggle_icon, size_for_host, COMPOSE_MIN_WIDTH};
+use format::{markdown_body, session_zoom, theme_switch, zoom_chip, SHOWCASE_PLAIN_LOG};
+use host::{fold_on_first_map, set_toggle_icon, size_for_host, COMPOSE_MIN_WIDTH};
 pub(crate) use keys::composer_key;
 pub(crate) use messages::{ComposeInput, ComposeOutput};
 pub(crate) use model::Compose;
@@ -49,7 +54,7 @@ use showcase::showcase_hooks;
 use signature::sig_html;
 use subject::wire_subject;
 use suggest::{load_suggestions, wire_recipient_rows};
-pub(crate) use types::{ComposeAccount, ComposeInit, ComposePrefill};
+pub(crate) use types::{ComposeAccount, ComposeInit, ComposePrefill, Original};
 
 #[relm4::component(pub(crate))]
 impl Component for Compose {
@@ -105,6 +110,7 @@ impl Component for Compose {
                                 ),
                                 connect_clicked => ComposeInput::SaveDraft,
                             },
+                            #[name = "save_menu_btn"]
                             gtk::MenuButton {
                                 set_icon_name: "pan-down-symbolic",
                                 set_tooltip_text: Some(i18n("More ways to save").as_str()),
@@ -123,7 +129,7 @@ impl Component for Compose {
                                             #[wrap(Some)]
                                             set_child = &gtk::Label { set_label: &i18n("Save as Template"), set_halign: gtk::Align::Start },
                                             connect_clicked[sender] => move |b| {
-                                                if let Some(p) = b.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() { p.popdown(); }
+                                                crate::ui::context_menu::dismiss(b);
                                                 sender.input_sender().emit(ComposeInput::SaveAsTemplate);
                                             },
                                         },
@@ -140,7 +146,7 @@ impl Component for Compose {
                                             #[wrap(Some)]
                                             set_child = &gtk::Label { set_label: &i18n("Delete Draft"), set_halign: gtk::Align::Start },
                                             connect_clicked[sender] => move |b| {
-                                                if let Some(p) = b.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() { p.popdown(); }
+                                                crate::ui::context_menu::dismiss(b);
                                                 sender.input_sender().emit(ComposeInput::DeleteDraft);
                                             },
                                         },
@@ -164,6 +170,7 @@ impl Component for Compose {
                             gtk::Separator {
                                 set_orientation: gtk::Orientation::Vertical,
                             },
+                            #[name = "send_menu_btn"]
                             gtk::MenuButton {
                                 set_icon_name: "pan-down-symbolic",
                                 add_css_class: "suggested-action",
@@ -203,7 +210,7 @@ impl Component for Compose {
                             set_icon_name: "channel-secure-symbolic",
                             add_css_class: "pgp-toggle",
                             #[watch]
-                            set_tooltip_text: Some(&pgp_tooltip(&i18n("Encrypt with OpenPGP to every recipient's key"), model.encrypt)),
+                            set_tooltip_text: Some(&model.pgp_button_tooltip(&i18n("Encrypt with OpenPGP to every recipient’s key"), model.encrypt)),
                             #[watch]
                             set_visible: crate::mail::pgp::available() && !model.narrow,
                             connect_toggled[sender] => move |b| {
@@ -215,7 +222,7 @@ impl Component for Compose {
                             set_icon_name: "security-high-symbolic",
                             add_css_class: "pgp-toggle",
                             #[watch]
-                            set_tooltip_text: Some(&pgp_tooltip(&i18n("Sign with your OpenPGP key"), model.sign)),
+                            set_tooltip_text: Some(&model.pgp_button_tooltip(&i18n("Sign with your OpenPGP key"), model.sign)),
                             #[watch]
                             set_visible: crate::mail::pgp::available() && !model.narrow,
                             connect_toggled[sender] => move |b| {
@@ -291,7 +298,7 @@ impl Component for Compose {
                         },
                         gtk::Button {
                             add_css_class: "flat",
-                            set_label: &i18n("Send now instead"),
+                            set_label: &i18n("Send Now"),
                             connect_clicked => ComposeInput::ClearSendAt,
                         },
                     },
@@ -508,11 +515,14 @@ impl Component for Compose {
             &content,
             remote_images.as_deref(),
             format == ComposeFormat::Plain,
+            crate::config::load_privacy().composer_theme.dark_override(),
         );
         editor.set_formatting_visible(format == ComposeFormat::Rich);
         editor.set_zoom(session_zoom());
         let zoom_chip = zoom_chip(&sender);
         editor.toolbar_end().prepend(&zoom_chip);
+        let theme_switch = theme_switch(&editor, &sender);
+        editor.toolbar_end().prepend(&theme_switch);
         {
             let s = sender.input_sender().clone();
             editor.widget.add_controller(super::ctrl_scroll_zoom(
@@ -604,8 +614,17 @@ impl Component for Compose {
             sign: false,
             sign_touched: false,
             sign_expected: None,
+            encrypt_touched: false,
+            encrypt_expected: None,
+            auto_encrypt: None,
+            reply_to_encrypted: prefill_encrypt,
+            key_statuses: Default::default(),
+            key_generation: 0,
+            key_badges: false,
+            peer_keys: Vec::new(),
             format,
             zoom_chip,
+            theme_switch,
             format_btn,
             translate_btn,
             signature_btn,
@@ -622,6 +641,12 @@ impl Component for Compose {
             preview_content,
             encrypt: false,
             request_receipt,
+            smime: false,
+            smime_touched: false,
+            smime_check: send_menu::smime_check(&sender),
+            pgp_key_choice: None,
+            own_keys: Vec::new(),
+            pgp_keys_generation: 0,
             importance,
             pgp_checking: false,
             pgp_cleared: None,
@@ -649,10 +674,13 @@ impl Component for Compose {
             .get(selected)
             .map(|a| a.id)
             .unwrap_or_default();
-        let send_menu = send_menu::send_menu(&sender, model.request_receipt, model.importance);
+        let send_menu = send_menu::send_menu(&sender, &model);
         let widgets = view_output!();
+        crate::ui::context_menu::sheet_on_phone(&widgets.save_menu_btn);
+        crate::ui::context_menu::sheet_on_phone(&widgets.send_menu_btn);
         if prefill_encrypt && crate::mail::pgp::available() {
             // Through the buttons, so the toggles and the model agree.
+            model.encrypt_expected = Some(true);
             widgets.encrypt_btn.set_active(true);
         } else if sign_default && crate::mail::pgp::available() {
             // A draft does not record whether it was signed, so a reopened
@@ -660,6 +688,9 @@ impl Component for Compose {
             model.sign_expected = Some(true);
             widgets.sign_btn.set_active(true);
         }
+        model.follow_account_smime(&widgets);
+        model.load_own_keys(&widgets, &sender);
+        pgp_key_choice::key_menu_on_right_click(&widgets, &sender);
         widgets.editor_holder.append(&model.editor.widget);
         widgets.toolbar_root.add_top_bar(&model.tuta_bar.root);
         if prefill.assistant {
@@ -719,6 +750,8 @@ impl Component for Compose {
         load_suggestions(own_addresses, &sender);
 
         wire_recipient_rows(&widgets, &sender);
+        // The prefilled recipients' keys (a reply's, a draft's).
+        sender.input(ComposeInput::RecipientsChanged);
 
         // Once the fields are filled: whether the From is a Tuta account,
         // and its question about the recipients.
@@ -754,6 +787,10 @@ impl Component for Compose {
                 ComposeInput::KeepEditing => self.asking_discard = false,
 
                 ComposeInput::Discard => self.on_discard(&sender),
+                ComposeInput::DiscardWritten => self.on_discard_written(widgets, &sender),
+                ComposeInput::DiscardWrittenBody(fields) => {
+                    self.on_discard_written_body(fields, &sender)
+                }
 
                 ComposeInput::SendAt(at) => {
                     self.send_at = Some(at);
@@ -848,6 +885,9 @@ impl Component for Compose {
                 ComposeInput::RemoveAttachment(i) => self.on_remove_attachment(i, widgets, &sender),
 
                 ComposeInput::Zoom(step) => self.on_zoom(step),
+                ComposeInput::EditorDark(on) => self.on_editor_dark(on),
+                ComposeInput::SetThemeSwitchShown(on) => self.theme_switch.set_visible(on),
+                ComposeInput::SetEditorTheme(pick) => self.on_set_editor_theme(pick),
 
                 ComposeInput::History { redo } => {
                     self.history_step(redo, widgets, &sender);
@@ -868,6 +908,21 @@ impl Component for Compose {
                 ComposeInput::AccountChanged => {
                     self.on_account_changed(widgets);
                     self.follow_tuta_account(widgets, &sender);
+                    self.load_own_keys(widgets, &sender);
+                    // Another From may have another key and preference.
+                    sender.input(ComposeInput::RecipientsChanged);
+                }
+
+                ComposeInput::OwnKeys {
+                    generation,
+                    keys,
+                    account_key,
+                } => self.on_own_keys(generation, keys, account_key),
+
+                ComposeInput::ChoosePgpKey(fpr) => self.on_choose_pgp_key(fpr),
+
+                ComposeInput::PgpKeyMenu { encrypt } => {
+                    self.show_key_menu(encrypt, widgets, &sender)
                 }
 
                 ComposeInput::InsertSignature(place) => self.on_insert_signature(place, widgets),
@@ -919,7 +974,7 @@ impl Component for Compose {
                     self.completion.popdown();
                 }
 
-                ComposeInput::ToggleSign(on) => self.on_toggle_sign(on),
+                ComposeInput::ToggleSign(on) => self.on_toggle_sign(on, widgets, &sender),
 
                 ComposeInput::FormatMenu => self.on_format_menu(&sender),
 
@@ -965,14 +1020,7 @@ impl Component for Compose {
                     };
                     self.editor.show_preview(Some(&html));
                 }
-                ComposeInput::ToggleEncrypt(on) => {
-                    self.encrypt = on;
-                    self.editor.pause_grammar(on);
-                    if on && !self.sign {
-                        self.sign = true;
-                        widgets.sign_btn.set_active(true);
-                    }
-                }
+                ComposeInput::ToggleEncrypt(on) => self.on_toggle_encrypt(on, widgets, &sender),
                 ComposeInput::ToggleConfidential(on) => self.on_toggle_confidential(on, widgets),
                 ComposeInput::RecipientsChanged => self.on_recipients_changed(widgets, &sender),
                 ComposeInput::TutaLookup(token) => self.on_tuta_lookup(token, widgets, &sender),
@@ -991,14 +1039,17 @@ impl Component for Compose {
                 }
                 // Whatever was asked next is sent behind it.
                 ComposeInput::ConsentOrdinary => self.tuta.ordinary_consent = true,
-                ComposeInput::ToggleReceipt(on) => {
-                    self.request_receipt = on;
-                    self.fields_dirty = true;
+                ComposeInput::LookUpKeys(generation) => {
+                    self.on_look_up_keys(generation, widgets, &sender)
                 }
-                ComposeInput::SetImportance(importance) => {
-                    self.importance = importance;
-                    self.fields_dirty = true;
-                }
+                ComposeInput::KeysFound {
+                    generation,
+                    badges,
+                    statuses,
+                } => self.on_keys_found(generation, badges, statuses, widgets),
+                ComposeInput::ToggleReceipt(on) => self.on_toggle_receipt(on),
+                ComposeInput::ToggleSmime(on) => self.on_toggle_smime(on, widgets),
+                ComposeInput::SetImportance(importance) => self.on_set_importance(importance),
                 ComposeInput::PgpChecked { checked, result } => {
                     self.on_pgp_checked(checked, result, widgets, &sender)
                 }
@@ -1006,7 +1057,13 @@ impl Component for Compose {
 
                 ComposeInput::SendBody(fields) => self.on_send_body(fields, widgets, &sender),
 
+                ComposeInput::SendUntitled(fields) => {
+                    self.send_if_attached(fields, widgets, &sender)
+                }
+
                 ComposeInput::SendAnyway(fields) => self.finish_send(fields, &sender),
+
+                ComposeInput::FocusSubject => self.on_focus_subject(widgets),
 
                 ComposeInput::MailMerge => self.on_mail_merge(widgets, &sender),
 

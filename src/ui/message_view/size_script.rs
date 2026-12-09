@@ -12,32 +12,55 @@
 // at 90% the body always looked wider than its frame: each pass of the widen
 // loop grew the frame by 1/zoom and centred mail drifted right (#473).
 //
+// A frame widened to its content lays all of its text out at that width,
+// not only the wide part: one 600px signature table in a pane of 527 left
+// every line of the message cut off at the pane's edge, readable only by
+// scrolling sideways. Mail wider than the pane is zoomed down until it fits,
+// however narrow the pane, so nothing scrolls sideways (#712). The zoom is
+// taken again up to four times: a part laid out against the viewport grows
+// as the zoom widens it. The fit is undone before each measure, so a wider
+// pane gives the mail its own size back, and the mail's own inline zoom is
+// put back rather than cleared. A frame given a new document forgets it.
+// Settings → Reading → Scale message width to fit reader switches it off
+// (`hylkiFit`), and wide mail then pans sideways in `.hylki-pan`.
+//
 // A frame is shown once its document is parsed, not at its `load` event:
 // that waits for every remote image and stylesheet in the mail, and a slow
 // or silent image host left the card blank for up to a minute (#487).
 // Listeners on a script-less sandboxed document never fire, so it is
 // polled; `init` runs once and the later `load` only measures again.
 //
+// A card counts as read only from `ready` on, and only once its body is
+// drawn: a card still saying Loading… is not watched at all (the page is
+// built again when its body comes), and the count for one whose frame is
+// not yet live starts when it is (#638).
+//
 // `ready` is posted once the open scroll (`openAt`) has been applied and
-// drawn, two animation frames on: the reader reveals the page at that
+// drawn, two animation frames on: the reader may show the page at that
 // moment, so the page must already be where it opens. Its timeout is queued
 // after `openAt`'s own, which wait a turn for the folds the same handler
 // sets up. A page loading behind the spinner is not drawn and gets no
-// animation frames: it says so at once, and the reader shows it.
+// animation frames: it says so at once, and the reader shows it. So does a
+// page stamped `data-hylki-covered`, loaded under the pane's still: the
+// reader patches it and lifts the still two animation frames later, which
+// covers the open scroll as well.
 /// Wrapper-document script: size each message iframe to its content height so the
 /// whole conversation scrolls as one page (the iframes have no inner scrollbars).
 /// Re-measures as images load and as content reflows.
 pub(super) const SIZE_SCRIPT: &str = "\
 function zf(d){try{return parseFloat(d.defaultView.getComputedStyle(d.documentElement).zoom)||1;}catch(_){return 1;}}\
+function widen(f,b,e,z){f.style.width='';void f.offsetWidth;var w=0;\
+for(var k=0;k<8;k++){w=Math.max(b?Math.ceil(b.scrollWidth*z):0,e?e.scrollWidth:0);\
+if(w<=f.clientWidth+1)break;f.style.width=w+'px';void f.offsetWidth;}return w;}\
 function s(f){if(f._s)return;f._s=1;try{var d=f.contentDocument;if(!d||d.URL==='about:blank')return;\
 f.classList.add('hylki-live');\
 var b=d.body,e=d.documentElement;\
 var sy=window.scrollY;var _r=f.getBoundingClientRect();\
 var above=_r.bottom<=0;var old=_r.height||0;\
-f.style.width='';void f.offsetWidth;\
-var z=zf(d);\
-for(var k=0;k<8;k++){var w=Math.max(b?Math.ceil(b.scrollWidth*z):0,e?e.scrollWidth:0);\
-if(w<=f.clientWidth+1)break;f.style.width=w+'px';void f.offsetWidth;}\
+if(f._fit){e.style.zoom=f._fz;f._fit=0;}\
+var z=zf(d),w=widen(f,b,e,z),p=f.parentNode?f.parentNode.clientWidth:0;\
+if(window.hylkiFit!==false&&p>0&&w>p+1){f._fz=e.style.zoom;f._fit=1;\
+for(var j=0;j<4&&w>p+1;j++){z=z*(p-2)/w;e.style.zoom=z;w=widen(f,b,e,z);}}\
 var prev=f.style.height;f.style.height='0px';void f.offsetHeight;\
 var h=Math.max(b?Math.ceil(b.scrollHeight*z):0,e?e.scrollHeight:0,b?Math.ceil(b.offsetHeight*z):0);\
 if(h>0){f.style.height=h+'px';\
@@ -154,7 +177,7 @@ setTimeout(function(){f.classList.remove('anim');s(f);\
 if(on){var br=b.getBoundingClientRect();\
 if(br.top>innerHeight*0.6)window.scrollBy({top:Math.min(br.top-innerHeight*0.3,to-from),behavior:'smooth'});}},280);});}catch(_){}}\
 function wake(f){var d=f.getAttribute('data-hylki-srcdoc');if(d===null)return;\
-f.removeAttribute('data-hylki-srcdoc');f._i=0;f._c=0;f._u=0;f.srcdoc=d;}\
+f.removeAttribute('data-hylki-srcdoc');f._i=0;f._c=0;f._u=0;f._fit=0;f.srcdoc=d;}\
 function foldCard(sec){if(!sec)return;var on=!sec.classList.contains('hylki-folded');\
 sec.classList.toggle('hylki-folded',on);\
 try{window.webkit.messageHandlers.hylki.postMessage('fold:'+sec.dataset.key+':'+(on?1:0));}catch(_){}\
@@ -170,10 +193,10 @@ setTimeout(function(){s(f);},250);setTimeout(function(){s(f);},1000);}\
 function all(){return document.querySelectorAll('iframe.hylki-frame');}\
 document.addEventListener('DOMContentLoaded',function(){\
 var fs=all();var pend=fs.length,rdy=false;\
-function ready(){if(rdy)return;rdy=true;openAt();\
+function ready(){if(rdy)return;rdy=true;openAt();watchRead();\
 setTimeout(function(){function post(){\
 try{window.webkit.messageHandlers.hylki.postMessage('ready:0:0');}catch(_){}}\
-if(document.visibilityState==='hidden'){post();return;}\
+if(document.visibilityState==='hidden'||document.body.dataset.hylkiCovered!==undefined){post();return;}\
 requestAnimationFrame(function(){requestAnimationFrame(post);});},0);}\
 function openAt(){var bd=document.body.dataset;\
 if(bd.hylkiNoscroll){var a=(bd.hylkiAnchor||'').split(':');\
@@ -212,22 +235,27 @@ tm=setTimeout(function(){tm=null;foldCard(h.closest('.hylki-msg'));},260);});})(
 var fb=document.querySelectorAll('.hylki-fbar');\
 for(var j=0;j<fb.length;j++){fb[j].addEventListener('click',function(e){\
 if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;foldCard(this.closest('.hylki-msg'));});}}\
-var rbd=document.body.dataset;\
-if(rbd.hylkiReadmark&&document.body.classList.contains('hylki-conv')){\
+function watchRead(){var rbd=document.body.dataset;\
+if(!rbd.hylkiReadmark||!document.body.classList.contains('hylki-conv'))return;\
 var rdel=parseInt(rbd.hylkiReadmark,10)||250;var rt={};\
+function rdone(el){if(el.classList.contains('hylki-folded'))return true;\
+var f=el.querySelector('iframe.hylki-frame');return !f||f.classList.contains('hylki-live');}\
+function rarm(el,k){if(!rdone(el)){rt[k]=setTimeout(function(){rarm(el,k);},100);return;}\
+rt[k]=setTimeout(function(){\
+try{window.webkit.messageHandlers.hylki.postMessage('seen:'+k);}catch(_){}\
+rio.unobserve(el);},rdel);}\
 var rio=new IntersectionObserver(function(es){es.forEach(function(en){\
 var el=en.target,k=el.dataset.key;\
 var vis=en.intersectionRatio>=0.5||en.intersectionRect.height>window.innerHeight*0.6;\
-if(vis&&!rt[k]){rt[k]=setTimeout(function(){\
-try{window.webkit.messageHandlers.hylki.postMessage('seen:'+k);}catch(_){}\
-rio.unobserve(el);},rdel);}\
+if(vis&&!rt[k])rarm(el,k);\
 else if(!vis&&rt[k]){clearTimeout(rt[k]);delete rt[k];}\
 });},{threshold:[0,0.25,0.5,0.75,1]});\
 var rsecs=document.querySelectorAll('.hylki-msg');\
-for(var ri=0;ri<rsecs.length;ri++){if(rsecs[ri].querySelector('.hylki-dot'))rio.observe(rsecs[ri]);}}\
+for(var ri=0;ri<rsecs.length;ri++){if(rsecs[ri].querySelector('.hylki-dot')&&!rsecs[ri].querySelector('.hylki-loading'))rio.observe(rsecs[ri]);}}\
 window.vf={marks:[],cur:-1};\
 window.vfZoom=function(z){window.vfZ=z;var fs=all();for(var i=0;i<fs.length;i++){try{var d=fs[i].contentDocument;\
-if(d&&d.documentElement)d.documentElement.style.zoom=z;fs[i]._h=0;s(fs[i]);}catch(_){}}};\
+if(d&&d.documentElement)d.documentElement.style.zoom=z;fs[i]._fit=0;fs[i]._h=0;s(fs[i]);}catch(_){}}};\
+window.vfFit=function(on){window.hylkiFit=on;var fs=all();for(var i=0;i<fs.length;i++){fs[i]._h=0;s(fs[i]);}};\
 window.vfDocs=function(){var ds=[document];var fs=document.querySelectorAll('iframe');\
 for(var i=0;i<fs.length;i++){try{if(fs[i].contentDocument)ds.push(fs[i].contentDocument);}catch(_){}}return ds;};\
 window.vfCss=function(d){if(d.getElementById('hylki-find-css'))return;\
@@ -294,6 +322,11 @@ var t=e.target&&e.target.closest?e.target.closest('.hylki-attc,.hylki-attsave'):
 e.stopPropagation();e.preventDefault();\
 var verb=t.classList.contains('hylki-attsave')?'attsave':'attopen';\
 try{window.webkit.messageHandlers.hylki.postMessage(verb+':'+t.dataset.key+':'+t.dataset.idx);}catch(_){}},true);\
+document.addEventListener('keydown',function(e){\
+if(e.key!==' '||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return;\
+var t=e.target&&e.target.closest?e.target.closest('.hylki-attc'):null;if(!t)return;\
+e.stopPropagation();e.preventDefault();if(e.repeat)return;\
+try{window.webkit.messageHandlers.hylki.postMessage('attprev:'+t.dataset.key+':'+t.dataset.idx);}catch(_){}},true);\
 var ms=document.querySelectorAll('.hylki-msg');\
 for(var q=0;q<ms.length;q++){ms[q].addEventListener('click',function(e){\
 var k=this.dataset.key;if(k)pick(k,e);});}\
@@ -306,6 +339,9 @@ try{window.webkit.messageHandlers.hylki.postMessage('cardmenu:'+this.dataset.key
 ts[t].addEventListener('dblclick',function(e){e.stopPropagation();});}\
 document.addEventListener('click',function(e){var b=e.target&&e.target.closest?e.target.closest('.hylki-unsub-btn'):null;\
 if(!b)return;e.stopPropagation();e.preventDefault();\
+if(b.dataset.otp){try{window.webkit.messageHandlers.hylki.postMessage('copy:'+b.dataset.key+':'+b.dataset.otp);}catch(_){}\
+if(b.dataset.done){var l=b.dataset.label||b.textContent;b.dataset.label=l;b.textContent=b.dataset.done;\
+clearTimeout(b.__t);b.__t=setTimeout(function(){b.textContent=l;},1500);}return;}\
 var v=b.dataset.tpl?'tpl:'+b.dataset.key+':'+b.dataset.tpl:b.dataset.mdn?'mdn:'+b.dataset.key+':'+b.dataset.mdn:'unsub:'+b.dataset.key;\
 try{window.webkit.messageHandlers.hylki.postMessage(v);}catch(_){}});\
 document.addEventListener('click',function(e){var b=e.target&&e.target.closest?e.target.closest('.hylki-tr-btn'):null;\
@@ -315,7 +351,7 @@ document.addEventListener('click',function(e){var b=e.target&&e.target.closest?e
 if(!b)return;e.stopPropagation();e.preventDefault();\
 try{window.webkit.messageHandlers.hylki.postMessage('invite:'+b.dataset.key+':'+b.dataset.inv);}catch(_){}});\
 });\
-function markClipped(){var as=document.querySelectorAll('.hylki-addr');\
+function markClipped(){var as=document.querySelectorAll('.hylki-hdr-line .hylki-addr');\
 for(var i=0;i<as.length;i++){var a=as[i];\
 a.classList.toggle('clipped',a.scrollWidth>a.clientWidth+1);}}\
 function hideMailMenu(){var m=window.__hylkiMailMenu;\
@@ -359,13 +395,15 @@ return JSON.stringify({key:(m.dataset&&m.dataset.key)||'',sel:sel});};\
 /* A left click at widget point (x, y) that landed on a message's body\
    frame, which never reports its own clicks, picks that card as a click\
    on the rest of the card does. A link or a text selection in the body\
-   keeps the click to itself. mo is p (plain), t (Ctrl) or r (Shift). */\
+   keeps the click to itself: a Shift+click that extended the selection\
+   there is text selection, not a range of cards (#643). mo is p (plain),\
+   t (Ctrl) or r (Shift). */\
 /* The card a press at widget point (x, y) can drag: one whose header, or\
    folded bar, is under it, away from the buttons, links and chips there.\
    Its key, or nothing. */\
 window.__hylkiDragAt=function(x,y,w){var r=window.innerWidth/w;x*=r;y*=r;\
 var el=document.elementFromPoint(x,y);if(!el||!el.closest)return '';\
-if(el.closest('button,a,input,.hylki-addr,.hylki-tags,.hylki-verify,.hylki-rcpt'))return '';\
+if(el.closest('button,a,input,.hylki-addr,.hylki-mail,.hylki-tags,.hylki-verify,.hylki-rcpt'))return '';\
 var h=el.closest('.hylki-msg-hdr,.hylki-fbar');if(!h)return '';\
 var m=h.closest('.hylki-msg');return (m&&m.dataset.key)||h.dataset.key||'';};\
 /* The reader drags a card by its header itself; WebKit's own drag of the\
@@ -378,7 +416,7 @@ if(!f||f.tagName!=='IFRAME'||!f.classList.contains('hylki-frame'))return;\
 var m=f.closest('.hylki-msg');var k=(m&&m.dataset.key)||f.dataset.key;if(!k)return;\
 try{var d=f.contentDocument,b=f.getBoundingClientRect();\
 var t=d.elementFromPoint(x-b.left,y-b.top);if(t&&t.closest&&t.closest('a'))return;\
-var g=d.getSelection();if(g){if(mo!=='p')g.removeAllRanges();else if(String(g).length)return;}}catch(_){}\
+var g=d.getSelection();if(g){if(mo!=='t'&&String(g).length)return;if(mo!=='p')g.removeAllRanges();}}catch(_){}\
 reportPos();\
 try{window.webkit.messageHandlers.hylki.postMessage('sel:'+k+':'+mo);}catch(_){}};\
 window.addEventListener('keydown',function(e){if(e.key!=='Escape'||!window.__hylkiMailMenu)return;\

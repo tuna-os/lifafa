@@ -18,21 +18,17 @@ pub(super) fn confirm_trust(
     account_id: u32,
     id: u32,
 ) {
-    let dialog = adw::MessageDialog::new(
+    let dialog = crate::ui::dialog::message_dialog(
         parent,
-        Some(&i18n("Trust this key?")),
+        Some(&i18n("Trust This Key?")),
         Some(&i18n_f(
-            "Compare the fingerprint with the one {uid} gives you in person or over another channel. \
-             Trusting a key you have not checked lets an impostor's signature pass as theirs.",
+            "Compare the fingerprint with the one {uid} gives you in person or over another channel. Trusting a key you have not checked lets an impostor’s signature pass as theirs.",
             &[("uid", signer)],
         )),
     );
-    let fpr_label = gtk::Label::new(Some(&key.trust_details()));
-    fpr_label.add_css_class("monospace");
-    fpr_label.set_wrap(true);
-    fpr_label.set_selectable(true);
-    fpr_label.set_justify(gtk::Justification::Center);
-    dialog.set_extra_child(Some(&fpr_label));
+    dialog.set_extra_child(Some(&crate::ui::pgp_fingerprint::compare_box(
+        key, &dialog, "trust",
+    )));
     dialog.add_response("cancel", &i18n("Cancel"));
     dialog.add_response("trust", &i18n("Trust"));
     dialog.set_response_appearance("trust", adw::ResponseAppearance::Suggested);
@@ -52,25 +48,25 @@ pub(super) fn confirm_trust(
     dialog.present();
 }
 
-/// Get the sender's key into the keyring (#133): the Autocrypt key the
-/// message carried first, then WKD and the keyservers by address and by the
-/// key id the signature named. Runs off the main thread (network).
+/// Get the sender's key (#133): the Autocrypt key the message carried
+/// first, into Hylki's own keyring of found keys (it is the sender's say-so
+/// alone, so it stays out of the user's keyring); then WKD and the
+/// keyservers by address and by the key id the signature named, into the
+/// user's keyring, as asked. Runs off the main thread (network).
 pub(super) fn fetch_sender_key(pgp: &crate::models::PgpStatus) -> Result<String, String> {
     let gpg = crate::mail::pgp::Gpg::system();
     if let Some(b64) = &pgp.autocrypt {
         if let Some(bytes) = crate::encoding::base64_decode(b64) {
-            if let Ok(s) = crate::mail::pgp::import_keys(&gpg, &bytes) {
-                if !s.fingerprints.is_empty() {
-                    return Ok(i18n("The sender's key was imported from the message."));
-                }
+            if crate::mail::pgp::discovery::take_sender_key(&pgp.sender_addr, &bytes).is_ok() {
+                return Ok(i18n("The sender’s key was taken from the message."));
             }
         }
     }
     let summary = crate::mail::pgp::fetch_key(&gpg, &pgp.sender_addr, pgp.signing_key_id())?;
     Ok(if summary.imported > 0 {
-        i18n("The sender's key was fetched and imported.")
+        i18n("The sender’s key was fetched and imported.")
     } else {
-        i18n("The sender's key was already in your keyring.")
+        i18n("The sender’s key was already in your keyring.")
     })
 }
 
@@ -176,15 +172,28 @@ impl MessageView {
                 notes.add_css_class("dim-label");
                 content.append(&notes);
             }
+            // The signing key's whole fingerprint, to compare with the one
+            // its owner gives (#759).
+            if let crate::models::PgpSignature::Good { key_id, .. } = &pgp.signature {
+                if matches!(key_id.len(), 40 | 64) {
+                    let fpr = gtk::Label::new(None);
+                    fpr.set_markup(&crate::mail::pgp::fingerprint_markup(key_id, true));
+                    fpr.set_halign(gtk::Align::Start);
+                    fpr.set_xalign(0.0);
+                    fpr.set_selectable(true);
+                    fpr.add_css_class("monospace");
+                    content.append(&fpr);
+                }
+            }
             // The way out of the two doubts, without a terminal (#133).
             let action = if pgp.key_missing() {
                 Some((
-                    i18n("Fetch the sender's key"),
+                    i18n("Fetch Sender’s Key"),
                     MessageViewInput::PgpFetchKey { account_id, id },
                 ))
             } else if pgp.key_untrusted() {
                 Some((
-                    i18n("Trust this key…"),
+                    i18n("Trust This Key…"),
                     MessageViewInput::PgpTrustKey { account_id, id },
                 ))
             } else {
@@ -201,7 +210,7 @@ impl MessageView {
                     if let Some(i) = input.borrow_mut().take() {
                         s.input_sender().emit(i);
                     }
-                    p.popdown();
+                    crate::ui::context_menu::popdown(&p);
                 });
                 content.append(&button);
             }
@@ -228,7 +237,7 @@ impl MessageView {
             content.append(&findings);
         }
         let footnote = gtk::Label::new(Some(
-            i18n("A pass proves the address wasn't forged — not that the message is safe.")
+            i18n("A pass proves the address was not forged, not that the message is safe.")
                 .as_str(),
         ));
         footnote.set_halign(gtk::Align::Start);
@@ -251,7 +260,7 @@ impl MessageView {
             let p = p.clone();
             gtk::glib::idle_add_local_once(move || p.unparent());
         });
-        popover.popup();
+        crate::ui::context_menu::popup(&popover);
     }
 
     /// The current verdict, defaulting to "unverified" before one arrives.

@@ -34,6 +34,9 @@ pub(crate) enum BulkAction {
     Unsnooze,
 }
 
+/// A row's slot and the keywords and labels it now has.
+pub(crate) type KeywordsChange = ((u32, u32, u32), Vec<String>, Vec<String>);
+
 #[derive(Debug)]
 pub(crate) enum MessageListInput {
     /// The header's quick filters (#97, #441), with your contacts'
@@ -104,6 +107,8 @@ pub(crate) enum MessageListInput {
     /// Whether a conversation's row speaks for the newest message anywhere in
     /// the account, the replies you sent included (#236).
     SetThreadRowNewest(bool),
+    /// Whether a conversation's row names everyone who wrote in it (#752).
+    SetThreadSenders(bool),
     /// Gmail's keys (#392): Enter on a row the cursor is on opens it in the
     /// reader rather than a window of its own.
     SetGmailKeys(bool),
@@ -119,6 +124,8 @@ pub(crate) enum MessageListInput {
     PointerPressed {
         extend: bool,
     },
+    /// A plain click or tap on a row ended, away from the row's buttons.
+    RowTapped,
     /// File the selected rows into `dest`, a conversation's row with all
     /// of it (the picker's answer for a selection, #392).
     MoveSelectedTo {
@@ -154,6 +161,14 @@ pub(crate) enum MessageListInput {
     /// The open folder is (or stopped being) a Sent folder — rows name the
     /// recipient there instead of the sender (#27).
     SetShowRecipient(bool),
+    /// Fold a date section of the list or open it (#659): its heading's
+    /// chevron, a double click on it, or the arrow keys.
+    FoldDay {
+        section: crate::ui::message_row::DaySection,
+        fold: bool,
+    },
+    /// The date sections the view being opened keeps folded, by their keys.
+    SetFoldedDays(Vec<String>),
     /// Show or hide the colored avatars (#29).
     SetAvatars(bool),
     /// The avatars and preview lines together, as the settings and Focus
@@ -233,6 +248,13 @@ pub(crate) enum MessageListInput {
     Search(String),
     /// Change the search scope (all folders vs. the current folder).
     SetScope(SearchScope),
+    /// The account an "All folders" search keeps to, `None` for every
+    /// account: the view's own, sent with each view (#649). `lone`: it is
+    /// the only account Hylki has (#699).
+    SetSearchAccount {
+        account: Option<u32>,
+        lone: bool,
+    },
     /// Replace the cross-folder search pool (all folders, all accounts). Sent by
     /// the app when a search begins; cleared to empty when it ends. The
     /// pool's [`search_text_of`], worked out where the pool was put together,
@@ -354,6 +376,13 @@ pub(crate) enum MessageListInput {
         slot: (u32, u32, u32),
         read: bool,
     },
+    /// [`SetRead`](Self::SetRead) or [`SetStarred`](Self::SetStarred) for
+    /// many rows at once, in one pass.
+    SetFlagMany {
+        slots: Vec<(u32, u32, u32)>,
+        flag: super::on_flags::RowFlag,
+        on: bool,
+    },
     /// An action on a specific message (forwarded to the app).
     RowAction {
         action: RowAction,
@@ -377,6 +406,9 @@ pub(crate) enum MessageListInput {
         keywords: Vec<String>,
         labels: Vec<String>,
     },
+    /// [`SetKeywords`](Self::SetKeywords) for many rows at once, in one
+    /// pass: a tag put on thousands.
+    SetKeywordsMany(Vec<KeywordsChange>),
     /// The tag definitions changed: rows rebuild their chips.
     SetTags(Vec<crate::config::Tag>),
     /// A message's paperclip, found by where it lives: its own folder and
@@ -415,6 +447,8 @@ pub(crate) enum MessageListInput {
     SetSwipeReversed(bool),
     /// Turn the swipe gesture on or off (#92).
     SetSwipeEnabled(bool),
+    /// The buttons rows show on hover, none to show none.
+    SetHoverActions(Vec<crate::config::HoverAction>),
     /// How far a trackpad two-finger swipe has to travel to fire the action.
     SetSwipeSensitivity(f64),
     /// The list shows Trash or Junk: menus offer "Move to Inbox" (#138).
@@ -461,6 +495,9 @@ pub(crate) enum MessageListOutput {
     /// The view the app asked to be shown as kept was not: send its
     /// messages.
     ViewMissed,
+    /// A row was clicked or tapped open: the phone layout goes to the
+    /// reader (#728).
+    Tapped,
     /// A message was opened. `thread` is the conversation to render (just
     /// `message` when it is not one). `solo` marks the deliberate case: the user
     /// picked one reply *inside* a conversation shown in the list, and wants
@@ -483,6 +520,9 @@ pub(crate) enum MessageListOutput {
     OpenedByKey { already_open: bool },
     /// The header-bar count changed — app/list_header.rs shows it.
     CountChanged(String),
+    /// The date sections folded in the view on show changed, by their keys
+    /// (#659): the app keeps them for the view.
+    FoldedDays(Vec<String>),
     /// A row was double-clicked: open it in its own window. `thread` is the
     /// whole conversation when the row heads one (same shape as `Selected`),
     /// so the window shows every card — otherwise just `[message]`.
