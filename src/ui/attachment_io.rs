@@ -3,6 +3,8 @@
 //! through the OpenURI portal inside Flatpak. And saving one where the user
 //! picks.
 
+use std::sync::Arc;
+
 use gtk::prelude::*;
 
 use crate::i18n::{i18n, i18n_f};
@@ -13,7 +15,7 @@ use crate::i18n::{i18n, i18n_f};
 /// each caller keeps as it had it (most drop it, the gallery logs it).
 pub(crate) fn save_attachment_as(
     name: &str,
-    data: Vec<u8>,
+    data: Arc<[u8]>,
     parent: Option<&gtk::Window>,
     on_error: impl FnOnce(std::io::Error) + 'static,
 ) {
@@ -193,7 +195,7 @@ fn open_now(name: &str, data: &[u8], parent: Option<&gtk::Window>) {
 
 /// Write an attachment's bytes to a fresh private file, under its name made
 /// safe (see `open_now`), and return where.
-fn stage(name: &str, data: &[u8]) -> Option<std::path::PathBuf> {
+pub(crate) fn stage(name: &str, data: &[u8]) -> Option<std::path::PathBuf> {
     let safe: String = name
         .chars()
         .map(|c| {

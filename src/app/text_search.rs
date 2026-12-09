@@ -35,6 +35,7 @@ pub(super) fn prepare_text_search() {
         return;
     }
     crate::ui::message_list::load_address_names();
+    crate::contacts::load_sent_names();
     gtk::glib::timeout_add_seconds_local_once(30, || {
         std::thread::spawn(|| {
             let Ok(cache) = crate::cache::Cache::open() else {
@@ -76,8 +77,10 @@ impl AppModel {
                     .iter()
                     .filter(|f| match scope {
                         ServerScope::Here(here) => here.contains(&(*aid, f.id)),
-                        ServerScope::All { waste } => {
-                            *waste || !matches!(f.kind, FolderKind::Trash | FolderKind::Junk)
+                        ServerScope::All { waste, account } => {
+                            account.is_none_or(|a| a == *aid)
+                                && (*waste
+                                    || !matches!(f.kind, FolderKind::Trash | FolderKind::Junk))
                         }
                     })
                     .map(|f| f.path.clone())

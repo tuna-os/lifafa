@@ -7,7 +7,8 @@
 #   python3 flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
 #   flatpak install flathub org.gnome.Sdk//50 org.gnome.Platform//50 \
 #       org.freedesktop.Sdk.Extension.rust-stable//25.08 \
-#       org.freedesktop.Sdk.Extension.golang//25.08
+#       org.freedesktop.Sdk.Extension.golang//25.08 \
+#       org.freedesktop.Sdk.Extension.llvm20//25.08
 #   flatpak-builder --user --install --force-clean build-dir co.hyprlab.Hylki.yml
 #   flatpak run co.hyprlab.Hylki
 id: co.hyprlab.Hylki
@@ -17,6 +18,9 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   - org.freedesktop.Sdk.Extension.golang
+  # libclang, which Sequoia's OpenSSL bindings are generated with at build
+  # time (#759). The GNOME SDK does not carry it.
+  - org.freedesktop.Sdk.Extension.llvm20
 command: hylki
 # Keep the message catalogues in the app itself. By default flatpak-builder
 # moves /app/share/locale into a .Locale extension of which Flatpak installs
@@ -37,9 +41,11 @@ finish-args:
   - --talk-name=org.gnome.Settings                 # "Open Online Accounts" button
   - --talk-name=org.gnome.evolution.dataserver.*  # GNOME Contacts (Evolution Data Server)
   - --talk-name=org.gnome.Contacts                 # "Open GNOME Contacts" button (D-Bus activation)
+  - --talk-name=org.gnome.Evolution-alarm-notify   # whether the desktop shows event reminders itself (#715)
   - --talk-name=org.kde.StatusNotifierWatcher      # optional tray icon (#116); absent on plain GNOME
   - --talk-name=com.canonical.Unity                # notice Dash/Ubuntu Dock coming back, to resend the badge (#353); Flatpak has no --see-name
   - --talk-name=org.gnome.Nautilus                 # "Restart Files" after installing the Files extension (#188)
+  - --talk-name=org.gnome.NautilusPreviewer        # preview attachments in the GNOME file previewer, Sushi (#625)
   - --talk-name=com.microsoft.identity.broker1      # Microsoft sign-in on a managed device, Conditional Access (#329)
   # Deliberately NOT --talk-name=org.freedesktop.Flatpak: that permits
   # `flatpak-spawn --host`, i.e. arbitrary command execution outside the
@@ -52,6 +58,12 @@ finish-args:
   # the host's gpg-agent (passphrases, pinentry) over its socket.
   - --filesystem=~/.gnupg
   - --filesystem=xdg-run/gnupg
+  # Keys gpg cannot hold (OpenPGP v6, #759) go into the certificate store
+  # `sq` and `gpg-sq` share.
+  - --filesystem=xdg-data/pgp.cert.d:create
+  # The user's own v6 keys are in Sequoia's key store, which signs and
+  # decrypts with them.
+  - --filesystem=xdg-data/sequoia/keystore:create
   - --filesystem=xdg-data/evolution:ro
   - --filesystem=xdg-cache/evolution:ro
   - --filesystem=xdg-config/evolution:ro
@@ -60,6 +72,11 @@ finish-args:
   # 1.34.0); nothing there is written to. See src/legacy.rs.
   - --filesystem=~/.var/app/co.hyprlab.Vireo:ro
   - --filesystem=~/.var/app/com.getveem.Veem:ro
+  # Contacts → Import → From Thunderbird (#681) reads the Thunderbird
+  # Flatpak's address books; home:ro below leaves out other apps' folders.
+  # ~/.thunderbird and the Snap's profile come with home:ro.
+  - --filesystem=~/.var/app/org.mozilla.thunderbird:ro
+  - --filesystem=~/.var/app/org.mozilla.Thunderbird:ro
   # The chosen app icon (Settings → App icon) is written over the app's icon
   # name in the user's icon directory, which every desktop searches before the
   # Flatpak export's — that is how the dock and app grid follow the choice.
@@ -82,9 +99,10 @@ finish-args:
   - --filesystem=/media:ro
 
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
   env:
     CARGO_HOME: /run/build/hylki/cargo
+    LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
     # No Google OAuth client is bundled — Google sign-in goes through GNOME Online
     # Accounts (the account editor guides users there). Microsoft's client ID is
     # built into the source and works out of the box.
@@ -178,8 +196,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v1.47.1
-        commit: 3e4044407543f12792f39372b0f8f92ffd066e84
+        tag: v2.0.0
+        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
         disable-submodules: true
       - type: dir
         path: native/tuta-unofficial-sdk/prepared
@@ -210,8 +228,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v1.47.1
-        commit: 3e4044407543f12792f39372b0f8f92ffd066e84
+        tag: v2.0.0
+        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
         disable-submodules: true
       # The submodule is not part of the git source above, so it comes from
       # the checkout the build runs in (git submodule update --init).
@@ -220,6 +238,11 @@ modules:
         dest: native/proton-unofficial-sdk
   - name: hylki
     buildsystem: simple
+    # Leave the binary as cargo built it, symbol table included, so a crash
+    # report's backtrace names Hylki's functions (#449). flatpak-builder
+    # would otherwise strip it into a .Debug extension nobody installs.
+    build-options:
+      no-debuginfo: true
     build-commands:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --verbose
@@ -230,6 +253,8 @@ modules:
       # (see po/README.md).
       - for po in po/*.po; do [ -e "$po" ] || continue; lang=$(basename "$po" .po); install -d /app/share/locale/$lang/LC_MESSAGES; msgfmt -o /app/share/locale/$lang/LC_MESSAGES/hylki.mo "$po"; done
       - install -d /app/share/applications && msgfmt --desktop --template=data/co.hyprlab.Hylki.desktop -d po -o /app/share/applications/co.hyprlab.Hylki.desktop
+      # The calendar's hidden entry, which GNOME Settings offers as a calendar application (#767).
+      - install -Dm644 data/co.hyprlab.Hylki.Calendar.desktop /app/share/applications/co.hyprlab.Hylki.Calendar.desktop
       - install -Dm644 data/icons/hicolor/256x256/apps/co.hyprlab.Hylki.png /app/share/icons/hicolor/256x256/apps/co.hyprlab.Hylki.png
       - install -Dm644 data/icons/hicolor/512x512/apps/co.hyprlab.Hylki.png /app/share/icons/hicolor/512x512/apps/co.hyprlab.Hylki.png
       - install -Dm644 data/icons/hicolor/scalable/apps/co.hyprlab.Hylki.svg /app/share/icons/hicolor/scalable/apps/co.hyprlab.Hylki.svg
@@ -244,8 +269,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v1.47.1
-        commit: 3e4044407543f12792f39372b0f8f92ffd066e84
+        tag: v2.0.0
+        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
         disable-submodules: true
       # Vendored crate sources for the offline Flatpak build. Generate with:
       #   flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json

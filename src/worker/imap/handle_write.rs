@@ -4,7 +4,7 @@
 
 use super::{ensured, After, Emit, ImapSession, ImapWorker};
 use crate::cache::Cache;
-use crate::i18n::{i18n, i18n_f};
+use crate::i18n::{i18n, i18n_f, ni18n_f};
 use crate::models::{FolderHierarchy, FolderKind};
 use crate::worker::folders::restore_folders;
 use crate::worker::imap::folders::{cached_folder_kind, refresh_folders};
@@ -14,7 +14,7 @@ use crate::worker::imap::gmail::{
 };
 use crate::worker::imap::mutate::{
     create_folder, delete_folder, import_flags, mark_all_read, mark_ham, mark_spam, move_message,
-    move_messages, purge_messages, rename_folder, store_flag, store_keyword,
+    move_messages, purge_messages, rename_folder, store_flag, store_flags, store_keyword,
 };
 use crate::worker::imap::namespace::inside_inbox;
 use crate::worker::imap::retry::load_messages_retry;
@@ -22,7 +22,7 @@ use crate::worker::imap::snooze::find_by_message_ids;
 use crate::worker::imap::strip_attachment::strip_imap_attachment;
 use crate::worker::imap::wire::{append_msg, search_uids, sel, uid_set};
 use crate::worker::strip::{cache_rewritten, strip_refused};
-use crate::worker::{has_gmail_labels, WorkerEvent};
+use crate::worker::{has_gmail_labels, MailFlag, WorkerEvent};
 
 /// Whether a refused move is a draft on its way to Trash. Deleting a
 /// draft means it should be gone, and some servers take it out of Drafts
@@ -83,6 +83,41 @@ impl<E: Emit> ImapWorker<E> {
         }
         emit(WorkerEvent::SeenSettled { path, uid });
         After::lost_if(lost)
+    }
+
+    /// A chunk of a sweeping read or star change: one STORE, one cache
+    /// transaction, one answer.
+    pub(super) async fn on_set_flags(
+        &mut self,
+        path: String,
+        uids: Vec<u32>,
+        flag: MailFlag,
+        on: bool,
+    ) -> After {
+        let account_id = self.account_id;
+        let sess = ensured(&mut self.session);
+        let ok = match store_flags(sess, &path, &uids, flag.imap(), on).await {
+            Ok(()) => {
+                if let Some(c) = self.cache.as_ref() {
+                    c.set_flag_many(account_id, &path, &uids, flag, on);
+                }
+                true
+            }
+            Err(e) => {
+                (self.emit)(WorkerEvent::error(i18n_f(
+                    "Could not update messages: {e}",
+                    &[("e", &(e).to_string())],
+                )));
+                false
+            }
+        };
+        (self.emit)(WorkerEvent::FlagsSettled {
+            path,
+            uids,
+            flag,
+            ok,
+        });
+        After::lost_if(!ok)
     }
 
     /// Star a message or remove its star.
@@ -161,7 +196,7 @@ impl<E: Emit> ImapWorker<E> {
                 if !*local_tags_noticed {
                     *local_tags_noticed = true;
                     emit(WorkerEvent::Notice(i18n(
-                        "This server does not store tags, so Hylki keeps them on this computer only",
+                        "This server does not store tags, so they are kept on this computer only.",
                     )));
                 }
             }
@@ -194,6 +229,7 @@ impl<E: Emit> ImapWorker<E> {
                 emit(WorkerEvent::FolderUnread {
                     folder_id,
                     unread: 0,
+                    total: None,
                 });
             }
             Err(e) => {
@@ -283,9 +319,7 @@ impl<E: Emit> ImapWorker<E> {
         match mark_ham(sess, &path, &uids, &dest).await {
             Ok(created) => {
                 if let Some(c) = cache.as_ref() {
-                    for uid in &uids {
-                        c.delete_message(account_id, &path, *uid);
-                    }
+                    c.delete_messages(account_id, &path, &uids);
                 }
                 if created {
                     refresh_folders(account_id, account, sess, cache.as_ref(), emit).await;
@@ -299,7 +333,14 @@ impl<E: Emit> ImapWorker<E> {
                 lost = true;
             }
         }
-        emit(WorkerEvent::BulkComplete);
+        if !lost {
+            self.backfill_seen.remove(&dest);
+        }
+        emit(WorkerEvent::BulkSettled {
+            path,
+            uids,
+            ok: !lost,
+        });
         After::lost_if(lost)
     }
 
@@ -347,7 +388,7 @@ impl<E: Emit> ImapWorker<E> {
         // label it is shown in: the original would stay there, file
         // and all, beside the copy.
         if has_gmail_labels(account, &folders) {
-            let why = i18n("Gmail keeps a copy of every message in All Mail, so Hylki cannot remove an attachment there");
+            let why = i18n("Gmail keeps a copy of every message in All Mail, so the attachment cannot be removed there");
             strip_refused(emit, why, message_id, name, size);
             return After::Skip;
         }
@@ -464,9 +505,7 @@ impl<E: Emit> ImapWorker<E> {
             Ok(created) => {
                 if let Some(c) = cache.as_ref() {
                     drop_gmail_label_copies(c, account_id, account, &path, &uids, &dest);
-                    for uid in &uids {
-                        c.delete_message(account_id, &path, *uid);
-                    }
+                    c.delete_messages(account_id, &path, &uids);
                 }
                 if created {
                     refresh_folders(account_id, account, sess, cache.as_ref(), emit).await;
@@ -477,15 +516,27 @@ impl<E: Emit> ImapWorker<E> {
                     "move failed: {path:?} -> {dest:?} set={} ({e})",
                     uid_set(&uids)
                 );
-                emit(WorkerEvent::error(i18n_f(
+                emit(WorkerEvent::error(ni18n_f(
+                    "Could not move {len} message: {e}",
                     "Could not move {len} messages: {e}",
+                    uids.len() as u32,
                     &[("len", &(uids.len()).to_string()), ("e", &(e).to_string())],
                 )));
                 lost = true;
             }
         }
-        // Always signal completion so the UI's bulk spinner clears.
-        emit(WorkerEvent::BulkComplete);
+        // The destination may have been indexed this session before the
+        // mail came: thousands moved in would show only its newest page
+        // until a restart. Opened next, it is indexed again for them.
+        if !lost {
+            self.backfill_seen.remove(&dest);
+        }
+        // Always answered, so the UI's spinner clears and a big move goes on.
+        emit(WorkerEvent::BulkSettled {
+            path,
+            uids,
+            ok: !lost,
+        });
         After::lost_if(lost)
     }
 
@@ -515,9 +566,7 @@ impl<E: Emit> ImapWorker<E> {
                 if let Err(e) = move_messages(sess, &path, &uids, &dest).await {
                     failed = Some(e.to_string());
                 } else if let Some(c) = cache.as_ref() {
-                    for uid in &uids {
-                        c.delete_message(account_id, &path, *uid);
-                    }
+                    c.delete_messages(account_id, &path, &uids);
                 }
             }
         }
@@ -588,9 +637,7 @@ impl<E: Emit> ImapWorker<E> {
                     if let Some(trash) = &trash {
                         c.drop_label_copies(account_id, &path, &uids, trash);
                     }
-                    for uid in &uids {
-                        c.delete_message(account_id, &path, *uid);
-                    }
+                    c.delete_messages(account_id, &path, &uids);
                 }
             }
             Err(e) => {
@@ -601,8 +648,12 @@ impl<E: Emit> ImapWorker<E> {
                 lost = true;
             }
         }
-        // Always signal completion so the UI's bulk spinner clears.
-        emit(WorkerEvent::BulkComplete);
+        // Always answered, so the UI's spinner clears and a big move goes on.
+        emit(WorkerEvent::BulkSettled {
+            path,
+            uids,
+            ok: !lost,
+        });
         After::lost_if(lost)
     }
 
@@ -628,9 +679,7 @@ impl<E: Emit> ImapWorker<E> {
         match result {
             Ok(uids) => {
                 if let Some(c) = cache.as_ref() {
-                    for uid in &uids {
-                        c.delete_message(account_id, &path, *uid);
-                    }
+                    c.delete_messages(account_id, &path, &uids);
                     c.set_folder_unread(account_id, &path, 0);
                 }
                 tracing::info!("emptied {path}: {} message(s) erased", uids.len());
@@ -641,6 +690,7 @@ impl<E: Emit> ImapWorker<E> {
                 emit(WorkerEvent::FolderUnread {
                     folder_id,
                     unread: 0,
+                    total: Some(0),
                 });
             }
             Err(e) => {

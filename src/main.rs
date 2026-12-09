@@ -28,7 +28,7 @@ use relm4::RelmApp;
 
 use crate::app::AppModel;
 pub(crate) use crate::desktop::single_instance::primary_instance_running;
-use crate::desktop::single_instance::{relay_to_primary, UriKind};
+use crate::desktop::single_instance::{relay_to_primary, HandOff, StartView, UriKind};
 
 const APP_ID: &str = if cfg!(feature = "beta") {
     "co.hyprlab.Hylki.Beta"
@@ -111,6 +111,7 @@ fn main() {
     // is shown, and the locale set before GTK sets its own.
     i18n::init();
     init_tracing();
+    desktop::crash_log::install();
 
     // The restart helper (see app_icon.rs) never builds a UI: it waits for
     // the running instance to leave, then becomes the new one.
@@ -127,6 +128,8 @@ fn main() {
     start_logo_probe();
 
     let (args, hidden) = strip_hidden_flag(std::env::args().collect());
+    // The launcher's Contacts and Attachments actions.
+    let (args, view) = StartView::strip(args);
     HIDDEN_START.store(hidden, std::sync::atomic::Ordering::Relaxed);
 
     apply_renderer();
@@ -146,8 +149,11 @@ fn main() {
     // must NOT be registered early either — relm4 builds the whole UI in a
     // `startup` handler it connects inside run(), and registration is what
     // emits `startup`. So remoteness is checked bus-side, touching nothing.
-    if primary_instance_running() && relay_to_primary(&args) {
+    if primary_instance_running() && relay_to_primary(&args, view) != HandOff::NoPrimary {
         return;
+    }
+    if let Some(view) = view {
+        app::queue_start_view(view);
     }
 
     // Attachments the user opened in a previous session were decrypted to a temp
@@ -173,7 +179,8 @@ fn main() {
 
 /// Two log sinks: stderr honours RUST_LOG as before, and the console-mode
 /// ring buffer (console_log.rs) always runs verbose so the status bar's
-/// console has everything under the hood to show.
+/// console has everything under the hood to show, GLib's and GTK's warnings
+/// among it (crash_log.rs copies them under the `glib` target).
 fn init_tracing() {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
@@ -187,7 +194,7 @@ fn init_tracing() {
         .with_ansi(false)
         .with_target(false)
         .compact()
-        .with_filter(tracing_subscriber::EnvFilter::new("hylki=debug"));
+        .with_filter(tracing_subscriber::EnvFilter::new("hylki=debug,glib=warn"));
     tracing_subscriber::registry()
         .with(stderr)
         .with(console)
@@ -260,7 +267,11 @@ fn open_files(app: &adw::Application, files: &[gtk::gio::File], _hint: &str) {
             // A Message-ID link (#130): open that message.
             UriKind::Mid => app::queue_mid(uri),
             UriKind::Other => {
-                if let Some(path) = f.path().filter(|p| app::is_message_file(p)) {
+                if let Some(path) = f.path().filter(|p| app::is_calendar_file(p)) {
+                    // An .ics, with Hylki as the calendar application (#767):
+                    // the calendar offers to import it.
+                    app::queue_calendar_file(path);
+                } else if let Some(path) = f.path().filter(|p| app::is_message_file(p)) {
                     // A saved message (#398): read it, rather than attach it.
                     app::queue_message_file(path);
                 } else if let Some(path) = f.path() {

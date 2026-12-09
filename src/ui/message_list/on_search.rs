@@ -92,8 +92,16 @@ impl MessageList {
                 here.dedup();
                 ServerScope::Here(here)
             }
-            SearchScope::Everywhere => ServerScope::All { waste: true },
+            SearchScope::Everywhere => ServerScope::All {
+                waste: true,
+                account: None,
+            },
+            SearchScope::Account => ServerScope::All {
+                waste: true,
+                account: self.search_kept_to(),
+            },
             _ => ServerScope::All {
+                account: self.search_kept_to(),
                 waste: !self.parsed.folder.is_empty()
                     || self.all.iter().any(|m| {
                         self.pool_folders
@@ -172,9 +180,27 @@ impl MessageList {
         }
     }
 
-    pub(super) fn on_set_scope(&mut self, scope: SearchScope, sender: &ComponentSender<Self>) {
+    /// `scope` as the view on show can have it: with one account only,
+    /// "Everywhere" in its folders is "This account", which the picker
+    /// offers in its place (#699).
+    fn offered(&self, scope: SearchScope) -> SearchScope {
+        if scope == SearchScope::Everywhere && self.lone_account && self.search_account.is_some() {
+            SearchScope::Account
+        } else {
+            scope
+        }
+    }
+
+    fn sync_picker(&self) {
         if let Some(picker) = &self.scope_picker {
-            picker.sync(scope);
+            picker.sync(self.scope, self.search_account.is_some(), self.lone_account);
+        }
+    }
+
+    pub(super) fn on_set_scope(&mut self, scope: SearchScope, sender: &ComponentSender<Self>) {
+        let scope = self.offered(scope);
+        if let Some(picker) = &self.scope_picker {
+            picker.sync(scope, self.search_account.is_some(), self.lone_account);
         }
         if self.scope != scope {
             let was_active = self.wants_pool();
@@ -196,6 +222,24 @@ impl MessageList {
                     self.on_search_servers(self.server_round, sender);
                 }
             }
+        }
+    }
+
+    pub(super) fn on_set_search_account(&mut self, account: Option<u32>, lone: bool) {
+        if self.search_account == account && self.lone_account == lone {
+            return;
+        }
+        self.search_account = account;
+        self.lone_account = lone;
+        // "This account" has no meaning across accounts.
+        if account.is_none() && self.scope == SearchScope::Account {
+            self.scope = SearchScope::AllFolders;
+        }
+        self.scope = self.offered(self.scope);
+        self.sync_picker();
+        if self.searching_pool() && self.scope.per_account() {
+            self.sync_look();
+            self.rebuild();
         }
     }
 
@@ -259,22 +303,6 @@ impl MessageList {
             if let Some(popover) = picker.button.popover() {
                 gtk::glib::timeout_add_seconds_local_once(1, move || {
                     crate::ui::showcase::showcase_capture(popover.upcast_ref(), &path);
-                });
-            }
-            // HYLKI_SHOWCASE_SCOPE_INFO=<png> opens the first scope's
-            // info popover on top and captures that.
-            if let (Ok(path), Some(info)) = (
-                std::env::var("HYLKI_SHOWCASE_SCOPE_INFO"),
-                picker.infos.first(),
-            ) {
-                let info = info.clone();
-                gtk::glib::timeout_add_seconds_local_once(2, move || {
-                    info.popup();
-                    if let Some(popover) = info.popover() {
-                        gtk::glib::timeout_add_seconds_local_once(1, move || {
-                            crate::ui::showcase::showcase_capture(popover.upcast_ref(), &path);
-                        });
-                    }
                 });
             }
         }

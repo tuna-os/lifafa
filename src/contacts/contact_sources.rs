@@ -32,6 +32,10 @@ struct SwitchFile {
     /// the book's own.
     #[serde(default)]
     names: std::collections::BTreeMap<String, String>,
+    /// The category groups whose mail goes in Bcc, by book UID: a category
+    /// has nowhere to say so on the server (#652).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    bcc: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 fn read_file() -> SwitchFile {
@@ -64,6 +68,40 @@ pub(crate) fn set_name(uid: &str, name: Option<&str>) -> Result<(), String> {
         Some(name) => file.names.insert(uid.to_string(), name.to_string()),
         None => file.names.remove(uid),
     };
+    write_file(&file)
+}
+
+/// The category groups sent as Bcc, by book UID.
+pub(crate) fn bcc_groups() -> HashMap<String, HashSet<String>> {
+    read_file()
+        .bcc
+        .into_iter()
+        .map(|(book, names)| (book, names.into_iter().collect()))
+        .collect()
+}
+
+/// Keep whether mail to a book's category group `name` goes in Bcc; `old`
+/// is its name before a rename, forgotten either way.
+pub(crate) fn set_bcc_group(
+    book_uid: &str,
+    old: Option<&str>,
+    name: &str,
+    on: bool,
+) -> Result<(), String> {
+    let mut file = read_file();
+    let names = file.bcc.entry(book_uid.to_string()).or_default();
+    let had = names.clone();
+    names.retain(|n| n != name && Some(n.as_str()) != old);
+    if on {
+        names.push(name.to_string());
+        names.sort();
+    }
+    if *names == had {
+        return Ok(());
+    }
+    if names.is_empty() {
+        file.bcc.remove(book_uid);
+    }
     write_file(&file)
 }
 
@@ -206,8 +244,10 @@ pub(crate) enum Origin {
     Evolution,
 }
 
-/// The mark of a GNOME Online Accounts provider.
-fn online_mark(provider_type: &str, host: &str) -> &'static str {
+/// The mark of a GNOME Online Accounts provider. Its Nextcloud and WebDAV
+/// accounts write the same sources, to the same kind of server: only GOA's
+/// provider type tells them apart. GNOME connects to iCloud over WebDAV.
+pub(crate) fn online_mark(provider_type: &str, host: &str) -> &'static str {
     match provider_type {
         "google" => "gmail",
         "ms_graph" | "exchange" | "windows_live" => "outlook",
@@ -215,12 +255,13 @@ fn online_mark(provider_type: &str, host: &str) -> &'static str {
         // GOA not answering: the books' server says who it is.
         _ if host.ends_with("googleapis.com") => "gmail",
         _ if host.contains("icloud.com") => "icloud",
+        "webdav" => "dav",
         _ => "x-office-address-book-symbolic",
     }
 }
 
 /// The mark of a CardDAV account, by its server.
-fn carddav_mark(url: &str) -> &'static str {
+pub(crate) fn carddav_mark(url: &str) -> &'static str {
     let host = crate::contacts::carddav::parse_url(url)
         .map(|u| u.host.to_ascii_lowercase())
         .unwrap_or_default();
@@ -231,7 +272,7 @@ fn carddav_mark(url: &str) -> &'static str {
     } else if host.ends_with("yahoo.com") {
         "yahoo"
     } else {
-        "folder-remote-symbolic"
+        "dav"
     }
 }
 
@@ -309,6 +350,8 @@ fn list_own() -> Vec<Source> {
         crate::contacts::carddav::list()
             .unwrap_or_default()
             .into_iter()
+            // Those kept for their calendars alone are Settings → Calendars'.
+            .filter(|a| a.contacts)
             .map(|a| (a.uid.clone(), a))
             .collect();
 
@@ -617,13 +660,19 @@ fn ldap_sources(off: &HashSet<String>) -> Vec<Source> {
         .collect()
 }
 
-/// Whether Hylki made this collection: Evolution's carry keys Hylki never
-/// writes, and nothing else tells them apart. Hylki's ask for address books
-/// only, with no calendar or mail address.
+/// Whether Hylki made this collection: nothing in it says so, but Hylki's
+/// keep no mail, and keep calendars off or at the server Hylki picks for
+/// them (#715), where Evolution's are where it found them.
 fn is_hylki_made(data: &str) -> bool {
     crate::desktop::platform::keyfile(data).is_some_and(|kf| {
-        kf.boolean("Collection", "CalendarEnabled").ok() == Some(false)
-            && kf.boolean("Collection", "MailEnabled").ok() == Some(false)
+        let get = |key: &str| {
+            kf.string("Collection", key)
+                .map(|s| s.to_string())
+                .unwrap_or_default()
+        };
+        let calendars_ours = kf.boolean("Collection", "CalendarEnabled").ok() == Some(false)
+            || get("CalendarUrl") == crate::contacts::carddav::calendar_server(&get("ContactsUrl"));
+        kf.boolean("Collection", "MailEnabled").ok() == Some(false) && calendars_ours
     })
 }
 
@@ -653,6 +702,21 @@ mod tests {
     use super::{book_used, group_of, THIS_COMPUTER};
     use std::collections::{HashMap, HashSet};
 
+    #[test]
+    fn hylki_knows_its_own_carddav_accounts_with_calendars_on_or_off() {
+        use crate::contacts::carddav::{parse_url, Account};
+        let mut a = Account::empty();
+        a.url = "https://contacts.icloud.com".into();
+        a.user = "ann".into();
+        let url = parse_url(&a.url).unwrap();
+        assert!(super::is_hylki_made(&a.to_source(&url)));
+        a.calendars = false;
+        assert!(super::is_hylki_made(&a.to_source(&url)));
+        let evolution = "[Collection]\nBackendName=webdav\nMailEnabled=false\nCalendarEnabled=true\n\
+                         ContactsUrl=https://dav.example.org/\nCalendarUrl=https://dav.example.org/cal/\n";
+        assert!(!super::is_hylki_made(evolution));
+    }
+
     /// contacts.toml as written: the switched-off IDs, then the names.
     #[test]
     fn contacts_toml_format() {
@@ -661,11 +725,21 @@ mod tests {
             names: [("book-1".to_string(), "Family".to_string())]
                 .into_iter()
                 .collect(),
+            bcc: Default::default(),
         };
         assert_eq!(
             toml::to_string_pretty(&file).unwrap(),
             "off = [\n    \"eds-local\",\n    \"goa1\",\n]\n\n[names]\nbook-1 = \"Family\"\n"
         );
+        let with_bcc = super::SwitchFile {
+            bcc: [("nc-1".to_string(), vec!["Family".to_string()])]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        let text = toml::to_string_pretty(&with_bcc).unwrap();
+        let back: super::SwitchFile = toml::from_str(&text).unwrap();
+        assert_eq!(back.bcc, with_bcc.bcc);
         let empty: super::SwitchFile = toml::from_str("").unwrap();
         assert!(empty.off.is_empty() && empty.names.is_empty());
     }

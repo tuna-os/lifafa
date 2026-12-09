@@ -118,6 +118,9 @@ jobs:
             exit 1
           fi
 
+          # libclang for Sequoia's OpenSSL bindings (#759).
+          install_ref org.freedesktop.Sdk.Extension.llvm20//25.08
+
       - name: Prepare the Tuta SDK
         # The helper builds against an SDK generated from the tutanota
         # submodule plus Hylki's own SDK patches. The prepared tree is not
@@ -240,7 +243,7 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False git tar gzip gcc gcc-c++ \
             gtk4-devel libadwaita-devel webkitgtk6.0-devel poppler-glib-devel \
-            openssl-devel gettext-devel wayland-devel gettext rpm-build python3 golang
+            openssl-devel clang-devel gettext-devel wayland-devel gettext rpm-build python3 golang
           # The same rustup stable the x86_64 RPM is built with, not Fedora's
           # packaged Rust, which can trail the language features in use.
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal

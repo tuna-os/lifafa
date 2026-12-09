@@ -11,6 +11,7 @@ use crate::worker::imap::folders::list_folder_metadata;
 use crate::worker::imap::gmail::note_gmail_account;
 use crate::worker::imap::namespace::read_hierarchy;
 use crate::worker::imap::stream::ImapIo;
+use crate::worker::imap::wire::identify;
 use crate::worker::imap::ImapSession;
 use crate::worker::tls::{is_loopback_host, tls_connector};
 use crate::worker::{forget_access_token, offline_text, WorkerEvent};
@@ -57,7 +58,13 @@ pub(super) async fn connect_and_list(
                     note_gmail_account(account_id, account, &folders);
                     // How the folders nest, before the folders themselves,
                     // so the sidebar draws them by it (#554).
-                    if let Some(h) = read_hierarchy(&mut session, &folders).await {
+                    let read = if hierarchy_read(account) {
+                        None
+                    } else {
+                        read_hierarchy(&mut session, &folders).await
+                    };
+                    if let Some(h) = read {
+                        note_hierarchy_read(account);
                         tracing::info!(
                             target: "hylki::imap",
                             "account {account_id}: folders nest by {:?}, top level {:?} (said: {})",
@@ -106,6 +113,32 @@ pub(super) async fn connect_and_list(
 
     emit(WorkerEvent::Status(String::new()));
     result
+}
+
+/// The servers whose hierarchy has been read since Hylki started, by host
+/// and user. It does not change while Hylki runs, and NAMESPACE took 2 to
+/// 4 seconds on a slow Gmail account, at every reconnect (#296).
+static HIERARCHY_READ: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn hierarchy_key(account: &AccountConfig) -> (String, String) {
+    (
+        account.imap_host.to_ascii_lowercase(),
+        account.username.clone(),
+    )
+}
+
+fn hierarchy_read(account: &AccountConfig) -> bool {
+    let key = hierarchy_key(account);
+    HIERARCHY_READ.lock().is_ok_and(|read| read.contains(&key))
+}
+
+fn note_hierarchy_read(account: &AccountConfig) {
+    let key = hierarchy_key(account);
+    if let Ok(mut read) = HIERARCHY_READ.lock() {
+        if !read.contains(&key) {
+            read.push(key);
+        }
+    }
 }
 
 /// XOAUTH2 SASL authenticator for async-imap.
@@ -158,6 +191,7 @@ pub(in crate::worker) async fn connect(
     // Read before the connect timeout starts: the keyring's own wait is not
     // the server's, and must not be reported as one.
     let password = sign_in_password(account, false).await?;
+    super::login_pace::note_login(account);
     match tokio::time::timeout(IMAP_CONNECT_TIMEOUT, connect_inner(account, &password)).await {
         Ok(result) => result,
         Err(_) => Err(format!(
@@ -178,7 +212,7 @@ async fn connect_inner(
     // nothing a user could act on.
     if account.imap_host.trim().is_empty() {
         return Err(i18n(
-            "This account has no IMAP server. Hylki can't use Exchange accounts from Online Accounts: remove it and add it as an IMAP or Microsoft 365 account.",
+            "This account has no IMAP server. Exchange accounts from Online Accounts cannot be used here: remove it and add it as an IMAP or Microsoft 365 account.",
         )
         .into());
     }
@@ -214,7 +248,7 @@ async fn connect_inner(
         client
     };
     // The sign-in for the console: mechanism and user, never the secret.
-    let session = if account.oauth {
+    let mut session = if account.oauth {
         // XOAUTH2 with a fresh access token (from GOA or a native refresh token).
         tracing::debug!(target: "hylki::imap", "> AUTHENTICATE XOAUTH2 {}", oauth_user(account));
         let token = match fetch_oauth_token(account).await {
@@ -237,6 +271,7 @@ async fn connect_inner(
             Ok(_) => tracing::debug!(target: "hylki::imap", "< OK (AUTHENTICATE XOAUTH2)"),
             Err(e) => {
                 tracing::warn!(target: "hylki::imap", "< {e} (AUTHENTICATE XOAUTH2)");
+                super::login_pace::note_refusal(account, &e.to_string());
                 forget_access_token(account);
             }
         }
@@ -249,10 +284,15 @@ async fn connect_inner(
             .map_err(|(e, _client)| e);
         match &r {
             Ok(_) => tracing::debug!(target: "hylki::imap", "< OK (LOGIN)"),
-            Err(e) => tracing::warn!(target: "hylki::imap", "< {e} (LOGIN)"),
+            Err(e) => {
+                tracing::warn!(target: "hylki::imap", "< {e} (LOGIN)");
+                super::login_pace::note_refusal(account, &e.to_string());
+            }
         }
         r?
     };
+    // Before any folder opens: NetEase refuses SELECT until it has seen ID.
+    identify(&mut session).await;
     Ok(session)
 }
 

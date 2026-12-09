@@ -4,6 +4,32 @@
 use crate::config::{ComposeFormat, SignaturePosition};
 use crate::models::DraftOrigin;
 
+/// How the message replied to or forwarded was written, for the setting
+/// that answers in kind (#436, #646).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Original {
+    /// Not an answer, or its body was not there to look at.
+    #[default]
+    Unknown,
+    /// It had no HTML part.
+    Plain,
+    /// It had formatting of its own.
+    Formatted,
+}
+
+impl Original {
+    /// What a message's rendered `body` says about how it was written.
+    pub(crate) fn of(body: &str) -> Self {
+        if crate::mail::quote::body_is_plain_text(body) {
+            Self::Plain
+        } else if body.trim().is_empty() {
+            Self::Unknown
+        } else {
+            Self::Formatted
+        }
+    }
+}
+
 /// Which recipient field a suggestion is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
@@ -29,6 +55,14 @@ pub(crate) struct ComposeAccount {
     pub(crate) pgp_key: Option<String>,
     /// The account signs its mail by default (#267): Sign starts on.
     pub(crate) sign_default: bool,
+    /// The account signs its mail with S/MIME (#478): the Send menu offers
+    /// it, ticked.
+    pub(crate) smime_sign: bool,
+    /// The account's Autocrypt preference is `mutual` (and Autocrypt is
+    /// on): encryption turns on by itself when every recipient agrees.
+    pub(crate) autocrypt_mutual: bool,
+    /// Encrypt turns on by itself when every recipient has a key (#759).
+    pub(crate) encrypt_with_keys: bool,
     /// Set for a send-as alias (#34): the full From to put on the wire
     /// ("Name <alias@host>"). `None` sends as the account itself.
     pub(crate) alias_from: Option<String>,
@@ -41,6 +75,8 @@ pub(crate) struct ComposeAccount {
     pub(crate) tuta: bool,
     /// A Tuta account's messages start confidential (Settings → Accounts).
     pub(crate) confidential_default: bool,
+    /// The alias the account marks as its default From (#157).
+    pub(crate) default_from: bool,
 }
 
 /// Initial field contents (empty for a new message; populated for reply/forward).
@@ -75,8 +111,9 @@ pub(crate) struct ComposePrefill {
     pub(crate) importance: crate::models::Importance,
     /// When editing a queued Outbox message, the row this replaces.
     pub(crate) outbox_origin: Option<u32>,
-    /// For a reply: the original's To+Cc, so the composer can answer from the
-    /// alias the mail was addressed to (#34). Empty otherwise.
+    /// For a reply or a forward: the original's To+Cc, so the composer
+    /// writes from the alias the mail was addressed to (#34, #157). Empty
+    /// otherwise.
     pub(crate) reply_addressed_to: String,
     /// A From of the user's own making (#347): a draft saved from an address
     /// that is no identity, or a reply to a `+tag` address. "Name <addr>"
@@ -111,9 +148,14 @@ pub(crate) struct ComposePrefill {
     /// Editing a template (#360): `draft_origin` is where it is kept, and
     /// saving puts it back there rather than in Drafts.
     pub(crate) template: bool,
-    /// The message replied to or forwarded had no HTML part (#436): with
-    /// the setting on, the composer opens in plain text.
-    pub(crate) original_plain: bool,
+    /// How the message replied to or forwarded was written: with the
+    /// setting on, the composer opens in plain text for plain-text mail and
+    /// in rich text for formatted mail (#436, #646).
+    pub(crate) original: Original,
+    /// The message being picked up again (a draft, a queued or unsent
+    /// message, a copy) was written in plain text: it opens in plain text
+    /// whatever the default format is (#634).
+    pub(crate) written_plain: bool,
     /// Text that goes where the user would type (an assistant's, already
     /// HTML), ahead of the signature and any quote. Empty: a blank line.
     pub(crate) typed_html: String,

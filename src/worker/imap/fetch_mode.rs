@@ -35,6 +35,12 @@ pub(super) fn inline_previews_wanted(account_id: u32) -> bool {
 /// appeared, in the Mailfence log. Returns the `use_envelope` to begin with.
 pub(super) fn seed_fetch_mode(account_id: u32, email: &str) -> bool {
     let (use_envelope, rejected) = crate::config::load_fetch_mode(email);
+    // A rejection that has run out is forgotten here, so a launch that
+    // loads with previews leaves no stale "no-previews" behind; one that
+    // fails steps down and saves it again, stamped afresh.
+    if !rejected {
+        crate::config::save_fetch_mode(email, use_envelope, false);
+    }
     if rejected {
         if let Ok(mut r) = PREVIEW_ITEMS_REJECTED.lock() {
             r.insert(account_id);
@@ -139,7 +145,7 @@ pub(crate) fn readable_error(text: &str) -> String {
         excerpt.push('…');
     }
     let what = i18n_f(
-        "the server's reply could not be read (it began: {reply})",
+        "the server’s reply could not be read (it began: {reply})",
         &[("reply", &excerpt)],
     );
     if head.is_empty() {
@@ -173,7 +179,7 @@ mod fetch_mode_tests {
         let text = "Could not load INBOX: io: Error(Error { input: [42, 32, 55, 57, 56, 32, 70], code: Tag }) during parsing of \"* 798 FETCH (FLAGS (\\\\Seen) UID 4321 BODY[HEADER] {9821}\\r\\nReceived: from a\\r\\n\"";
         let out = readable_error(text);
         assert!(
-            out.starts_with("Could not load INBOX: the server's reply could not be read"),
+            out.starts_with("Could not load INBOX: the server’s reply could not be read"),
             "{out}"
         );
         assert!(

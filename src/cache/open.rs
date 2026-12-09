@@ -282,6 +282,9 @@ impl Cache {
         if (LAYOUT_VERSION..24).contains(&version) {
             Self::drop_soft_broken_plain_bodies(conn);
         }
+        if (LAYOUT_VERSION..25).contains(&version) {
+            Self::drop_plain_bodies_with_addresses(conn);
+        }
         // `attachment_meta` is the gallery's record of every attachment that
         // *exists*; `attachments` holds the few whose bytes were downloaded.
         // Seed the first from the second so files already in hand keep showing
@@ -367,6 +370,19 @@ impl Cache {
              WHERE (instr(body, 'class=\"hylki-plain\"') > 0 \
                     OR instr(body, 'sans-serif;white-space:pre-wrap') > 0) \
                AND (instr(body, ' ' || char(10)) > 0 OR instr(body, ' ' || char(13)) > 0)",
+            [],
+        );
+    }
+
+    /// Drop the plain-text bodies holding an `@`, so the next open renders
+    /// them with their email addresses, Matrix IDs and fediverse handles as
+    /// links (v25, #653). HTML bodies keep the links their sender wrote.
+    pub(super) fn drop_plain_bodies_with_addresses(conn: &Connection) {
+        let _ = conn.execute(
+            "DELETE FROM bodies \
+             WHERE (instr(body, 'class=\"hylki-plain\"') > 0 \
+                    OR instr(body, 'sans-serif;white-space:pre-wrap') > 0) \
+               AND instr(body, '@') > 0",
             [],
         );
     }
@@ -540,7 +556,7 @@ fn drop_stale_tables(conn: &Connection, version: i64) {
 /// each is added in place rather than dropping the message index, which
 /// would cost every user a full re-sync; the error when a column is already
 /// there is the expected outcome, not a problem.
-const ADDED_COLUMNS: [&str; 19] = [
+const ADDED_COLUMNS: [&str; 22] = [
     // The list preview.
     "ALTER TABLE messages ADD COLUMN preview TEXT NOT NULL DEFAULT ''",
     // Send Later (#145): when a queued message is due; NULL sends at once.
@@ -588,6 +604,17 @@ const ADDED_COLUMNS: [&str; 19] = [
     // And whether a folder can hold others (#554): a cached listing reads
     // as yes until the server lists it again.
     "ALTER TABLE folders ADD COLUMN childless INTEGER NOT NULL DEFAULT 0",
+    // And the Reply-To sender's name (#641): mail already cached is named
+    // by its Reply-To address until its folder's recent window syncs.
+    "ALTER TABLE messages ADD COLUMN reply_to_name TEXT NOT NULL DEFAULT ''",
+    // And the id the app knows the folder by (#689), which is not always
+    // its place in the list: On This Computer numbers its folders before
+    // leaving out an empty Inbox. A listing saved before reads as numbered
+    // by place until it is saved again.
+    "ALTER TABLE folders ADD COLUMN id INTEGER NOT NULL DEFAULT 0",
+    // And how many messages a folder holds (#720): a listing saved before
+    // reads as uncounted until the server counts it again.
+    "ALTER TABLE folders ADD COLUMN total INTEGER NOT NULL DEFAULT 0",
     // And how a queued Tuta message goes (confidential or ordinary):
     // empty for a row queued before, which goes as it would have then.
     "ALTER TABLE outbox ADD COLUMN delivery TEXT NOT NULL DEFAULT ''",

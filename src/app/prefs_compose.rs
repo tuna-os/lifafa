@@ -33,6 +33,11 @@ impl AppModel {
             PrefOutput::SetComposeInline(on) => {
                 pref!(self.compose_inline = on);
             }
+            PrefOutput::SetComposeWindowAbove(on) => {
+                if pref!(self.compose_window_above = on) {
+                    self.restack_compose_windows();
+                }
+            }
 
             PrefOutput::SetReplyInline(on) => {
                 pref!(self.reply_inline = on);
@@ -86,6 +91,16 @@ impl AppModel {
                 }
             }
 
+            PrefOutput::SetComposerTheme(theme) => {
+                if pref!(self.composer_theme = theme) {
+                    let pick = theme.dark_override();
+                    let composers = self.reader_compose.iter().map(|r| &r.controller);
+                    for c in composers.chain(self.composers.iter().map(|h| &h.controller)) {
+                        c.emit(crate::ui::compose::ComposeInput::SetEditorTheme(pick));
+                    }
+                }
+            }
+
             PrefOutput::SetPrintOptions(options) => {
                 if pref!(self.print_options = options) {
                     crate::ui::print_preview::set_options(options);
@@ -116,6 +131,10 @@ impl AppModel {
             PrefOutput::SetFollowPlain(on) => {
                 pref!(self.follow_plain = on);
             }
+            PrefOutput::SetAskPlainSwitch(on) => {
+                // Read at each switch, so open composers follow it.
+                pref!(self.ask_plain_switch = on);
+            }
             PrefOutput::SetReplyPosition(position) => {
                 // A split reply already open stays where it is; the next
                 // one opens in the new place.
@@ -144,6 +163,13 @@ impl AppModel {
             PrefOutput::SetUndoSend(secs) => {
                 // A message already waiting keeps the delay it was sent with.
                 pref!(self.undo_send_secs = secs);
+            }
+            PrefOutput::SetDiscardNotice(on) => {
+                pref!(self.discard_notice = on);
+            }
+            PrefOutput::SetAskEmptySubject(on) => {
+                // Read again at each Send, so open composers follow it.
+                pref!(self.ask_empty_subject = on);
             }
             PrefOutput::SetRequestReceipts(on) => {
                 // Open composers keep the check they opened with.

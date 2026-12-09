@@ -3,6 +3,7 @@
 
 use super::messages::ComposeOutput;
 use super::messages::{ComposeInput, OutgoingFields};
+use super::pgp_check::{ask_unvouched, pgp_send_check, PgpCheck};
 use super::types::ComposeAccount;
 use super::types::ComposePrefill;
 use super::Compose;
@@ -43,101 +44,6 @@ pub(super) fn same_from(a: &str, b: &str) -> bool {
             .map(|(n, e)| (n.trim().trim_matches('"').to_string(), e.to_lowercase()))
     };
     matches!((one(a), one(b)), (Some(x), Some(y)) if x == y)
-}
-
-/// Whether an OpenPGP send can go ahead (#133): a key of the user's own
-/// for the From address (or the account's chosen key), and, to encrypt, a
-/// public key for every recipient. The message names the first gap. What
-/// comes back are the keys nobody has vouched for and the user has not yet
-/// said to use, which the composer asks about before sending.
-fn pgp_send_check(
-    gpg: &crate::mail::pgp::Gpg,
-    accepted: &[crate::config::AcceptedKey],
-    from: &str,
-    chosen_key: Option<&str>,
-    fields: &[&str],
-    encrypt: bool,
-) -> Result<Vec<crate::config::AcceptedKey>, String> {
-    let own = chosen_key
-        .and_then(|f| crate::mail::pgp::secret_key_by_fingerprint(gpg, f))
-        .or_else(|| crate::mail::pgp::secret_key_for(gpg, from));
-    if own.is_none() {
-        return Err(crate::i18n::i18n_f(
-            "There is no OpenPGP key of your own for {addr}. Generate one under Settings, OpenPGP, \
-             or choose a key in the account's settings.",
-            &[("addr", from)],
-        ));
-    }
-    let mut unvouched = Vec::new();
-    if encrypt {
-        for field in fields {
-            for (_, addr) in crate::worker::parse_recipients(field) {
-                let addr = addr.as_str();
-                if addr.is_empty() {
-                    continue;
-                }
-                let Some(key) = crate::mail::pgp::public_key_for(gpg, addr) else {
-                    return Err(crate::i18n::i18n_f(
-                        "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch it \
-                         under Settings, OpenPGP.",
-                        &[("addr", addr)],
-                    ));
-                };
-                let this = crate::config::AcceptedKey {
-                    addr: addr.to_ascii_lowercase(),
-                    fingerprint: key.fingerprint.clone(),
-                };
-                if !key.vouched_for(addr) && !accepted.contains(&this) && !unvouched.contains(&this)
-                {
-                    unvouched.push(this);
-                }
-            }
-        }
-    }
-    Ok(unvouched)
-}
-
-/// Ask before encrypting to keys the keyring does not vouch for. Anyone can
-/// publish a key with any address on it, so an unchecked key may belong to
-/// somebody else. Most people never check keys, and asking at every send would
-/// teach them to click through it, so Send Anyway is remembered for the key:
-/// the question comes back only when an address gets a different one.
-#[allow(deprecated)] // adw::MessageDialog, as in crate::ui::dialog
-fn ask_unvouched(
-    unvouched: Vec<crate::config::AcceptedKey>,
-    checked: Vec<String>,
-    widgets: &ComposeWidgets,
-    sender: &ComponentSender<Compose>,
-) {
-    let parent = widgets.to_row.root().and_downcast::<gtk::Window>();
-    let addresses: Vec<&str> = unvouched.iter().map(|k| k.addr.as_str()).collect();
-    let dialog = adw::MessageDialog::new(
-        parent.as_ref(),
-        Some(&i18n("Encrypt to keys you have not checked?")),
-        Some(&i18n_f(
-            "Nothing confirms that the keys for {addresses} belong to them. If one is someone else's, that person can read this message and the recipient cannot. To check a key, compare its fingerprint with its owner and trust it under Settings, OpenPGP. Send Anyway does not ask about these keys again.",
-            &[("addresses", &addresses.join(", "))],
-        )),
-    );
-    dialog.add_response("cancel", &i18n("Cancel"));
-    dialog.add_response("send", &i18n("Send Anyway"));
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
-    let pending = std::cell::RefCell::new(Some(checked));
-    let s = sender.input_sender().clone();
-    dialog.connect_response(None, move |_, resp| {
-        if resp != "send" {
-            return;
-        }
-        if let Some(checked) = pending.borrow_mut().take() {
-            crate::config::accept_keys(&unvouched);
-            s.emit(ComposeInput::PgpChecked {
-                checked,
-                result: Ok(Vec::new()),
-            });
-        }
-    });
-    dialog.present();
 }
 
 /// The Send Later picker (#145), starting from the scheduled time if there
@@ -308,11 +214,14 @@ impl Compose {
             outbox_origin: self.outbox_origin,
             sign: self.sign,
             encrypt: self.encrypt,
+            smime_sign: self.smime,
             calendar: None,
             request_receipt: self.request_receipt,
             importance: self.importance,
             receipt_report: None,
             merged: false,
+            peer_keys: self.peer_keys.clone(),
+            pgp_key: self.pgp_key_choice.clone(),
             send_at: self.send_at,
             // A draft, a template or an automatic save carries no
             // password; `finish_send` adds them to what is sent.
@@ -322,6 +231,7 @@ impl Compose {
 
     /// Handles [`ComposeInput::SaveDraftIfDirty`].
     pub(super) fn on_save_draft_if_dirty(&mut self, sender: &ComponentSender<Self>) {
+        self.stop_autosave();
         // Save only if the user actually edited something, so navigating
         // away from a pristine quote-only reply doesn't litter Drafts.
         if self.fields_dirty {
@@ -365,6 +275,7 @@ impl Compose {
     /// Handles [`ComposeInput::AccountChanged`].
     pub(super) fn on_account_changed(&mut self, widgets: &ComposeWidgets) {
         self.follow_account_signing(widgets);
+        self.follow_account_smime(widgets);
         let idx = widgets.from_row.selected() as usize;
         // Another account may suggest from elsewhere: what a
         // directory answered for the last one is not kept.
@@ -406,34 +317,78 @@ impl Compose {
         self.apply_signature_sender(idx, &sender_name, widgets);
     }
 
+    /// Handles [`ComposeInput::ToggleEncrypt`].
+    pub(super) fn on_toggle_encrypt(
+        &mut self,
+        on: bool,
+        widgets: &ComposeWidgets,
+        sender: &ComponentSender<Self>,
+    ) {
+        self.encrypt = on;
+        // Anything but the composer's own setting is the user's choice,
+        // which Autocrypt then leaves alone.
+        let by_user = self.encrypt_expected.take() != Some(on);
+        if by_user {
+            self.encrypt_touched = true;
+            self.auto_encrypt = None;
+            // Which key, when there is a choice: in view as it is made.
+            if on {
+                self.show_key_menu(true, widgets, sender);
+            }
+        }
+        self.editor.pause_grammar(on);
+        if on && !self.sign {
+            self.sign = true;
+            // Sign that came on with automatic encryption is not the
+            // user's, and goes off with it.
+            if !by_user {
+                self.sign_expected = Some(true);
+            }
+            widgets.sign_btn.set_active(true);
+        }
+        self.show_key_badges(widgets);
+        self.show_smime(widgets);
+    }
+
     /// Handles [`ComposeInput::ToggleSign`].
-    pub(super) fn on_toggle_sign(&mut self, on: bool) {
+    pub(super) fn on_toggle_sign(
+        &mut self,
+        on: bool,
+        widgets: &ComposeWidgets,
+        sender: &ComponentSender<Self>,
+    ) {
         self.sign = on;
         // Anything but the composer's own setting is a choice for
         // this message, which a later From change must not undo.
         if self.sign_expected.take() != Some(on) {
             self.sign_touched = true;
+            // Encrypt turning Sign on has listed the keys already.
+            if on && !self.encrypt {
+                self.show_key_menu(false, widgets, sender);
+            }
         }
+        self.show_smime(widgets);
     }
 
     /// Handles [`ComposeInput::PgpChecked`].
     pub(super) fn on_pgp_checked(
         &mut self,
         checked: Vec<String>,
-        result: Result<Vec<crate::config::AcceptedKey>, String>,
+        result: Result<PgpCheck, String>,
         widgets: &ComposeWidgets,
         sender: &ComponentSender<Self>,
     ) {
         self.pgp_checking = false;
         match result {
-            Ok(unvouched) if unvouched.is_empty() => {
+            Ok(check) if check.unvouched.is_empty() => {
+                self.peer_keys = check.found;
                 self.pgp_cleared = Some(checked);
                 sender.input_sender().emit(ComposeInput::Send);
             }
-            Ok(unvouched) => ask_unvouched(unvouched, checked, widgets, sender),
+            Ok(check) => ask_unvouched(check, checked, widgets, sender),
             Err(problem) => {
                 let parent = widgets.to_row.root().and_downcast::<gtk::Window>();
-                alert(parent.as_ref(), &i18n("Cannot send with OpenPGP"), &problem);
+                alert(parent.as_ref(), &i18n("Cannot Send With OpenPGP"), &problem);
             }
         }
     }
@@ -474,7 +429,7 @@ impl Compose {
             Ok(from) => from,
             Err(why) => {
                 let parent = widgets.to_row.root().and_downcast::<gtk::Window>();
-                alert(parent.as_ref(), &i18n("Check the From address"), &why);
+                alert(parent.as_ref(), &i18n("Check the From Address"), &why);
                 return;
             }
         };
@@ -523,8 +478,8 @@ impl Compose {
         if !missing.is_empty() {
             self.rebuild_attachments(&widgets.attach_box, sender);
             let parent = widgets.to_row.root().and_downcast::<gtk::Window>();
-            alert(parent.as_ref(), &i18n("An attachment is missing"), &i18n_f(
-                "Hylki cannot read {names}. It was moved or deleted after it was attached. Remove it, or attach it again from where it is now.",
+            alert(parent.as_ref(), &i18n("An Attachment Is Missing"), &i18n_f(
+                "{names} cannot be read. It was moved or deleted after it was attached. Remove it, or attach it again from where it is now.",
                 &[("names", &missing.join(", "))],
             ));
             return false;
@@ -549,7 +504,10 @@ impl Compose {
         let fields = fields.map(str::to_string);
         let from = self.accounts.get(idx);
         let from_email = from.map(|a| a.email.clone()).unwrap_or_default();
-        let key = from.and_then(|a| a.pgp_key.clone());
+        let key = self
+            .pgp_key_choice
+            .clone()
+            .or_else(|| from.and_then(|a| a.pgp_key.clone()));
         let encrypt = self.encrypt;
         let mut checked = vec![
             from_email.clone(),
@@ -566,6 +524,7 @@ impl Compose {
                         let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
                         pgp_send_check(
                             &crate::mail::pgp::Gpg::system(),
+                            crate::cache::Cache::open().ok().as_ref(),
                             &crate::config::load_accepted_keys(),
                             &from_email,
                             key.as_deref(),
@@ -584,9 +543,24 @@ impl Compose {
         false
     }
 
-    /// Handles [`ComposeInput::SendBody`]: a message that mentions an
-    /// attachment it does not have is asked about first.
+    /// Handles [`ComposeInput::SendBody`]: a message without a subject is
+    /// asked about first (#726), then one that mentions an attachment it
+    /// does not have.
     pub(super) fn on_send_body(
+        &mut self,
+        fields: OutgoingFields,
+        widgets: &ComposeWidgets,
+        sender: &ComponentSender<Self>,
+    ) {
+        if self.asks_for_subject(&fields) {
+            self.ask_send_untitled(fields, widgets, sender);
+            return;
+        }
+        self.send_if_attached(fields, widgets, sender);
+    }
+
+    /// The attachment reminder, then the send.
+    pub(super) fn send_if_attached(
         &mut self,
         fields: OutgoingFields,
         widgets: &ComposeWidgets,
@@ -601,6 +575,7 @@ impl Compose {
 
     /// Hand the message to the app to send, and close the composer.
     pub(super) fn finish_send(&mut self, fields: OutgoingFields, sender: &ComponentSender<Self>) {
+        self.stop_autosave();
         let mut out = self.outgoing_message(fields);
         out.tuta = self.tuta_delivery_for([&out.to, &out.cc, &out.bcc]);
         // The direction of each line (#524) is written in only here, on
@@ -645,12 +620,21 @@ impl Compose {
             let _ = sender.output(ComposeOutput::SaveTemplate(Box::new(out)));
             return;
         }
+        self.stop_autosave();
         if self.template {
             let _ = sender.output(ComposeOutput::SaveTemplate(Box::new(out)));
         } else {
             let _ = sender.output(ComposeOutput::SaveDraft(Box::new(out)));
         }
         let _ = sender.output(ComposeOutput::Close(self.compose_id));
+    }
+
+    /// The composer is done with the message (saved, sent or thrown away):
+    /// no automatic save may follow. One whose body was still being read
+    /// would reach the worker after the composer's own save, with no draft
+    /// to replace, and leave a second copy in Drafts (#634).
+    pub(super) fn stop_autosave(&mut self) {
+        self.autosave_off = true;
     }
 
     /// Handles [`ComposeInput::AutoSave`].
@@ -678,7 +662,7 @@ impl Compose {
         widgets: &ComposeWidgets,
         sender: &ComponentSender<Self>,
     ) {
-        if self.autosaving {
+        if self.autosaving || self.autosave_off {
             return;
         }
         let fields = self.draft_fields(widgets);
@@ -732,7 +716,7 @@ impl Compose {
             .all(|f| f.trim().is_empty())
             && text.trim().is_empty()
             && self.attachments.is_empty();
-        if self.autosaved == Some(hash) || empty || self.autosaving {
+        if self.autosaved == Some(hash) || empty || self.autosaving || self.autosave_off {
             return;
         }
         let out = self.outgoing_message(OutgoingFields {
@@ -950,79 +934,10 @@ fn recipients_ok(widgets: &ComposeWidgets) -> bool {
                 &[("addr", &addr)],
             )
         } else {
-            i18n_f("“{addr}” is not an email address.", &[("addr", &addr)])
+            i18n_f("“{address}” is not an email address.", &[("address", &addr)])
         };
-        alert(parent.as_ref(), &i18n("Check the address"), &why);
+        alert(parent.as_ref(), &i18n("Check the Address"), &why);
         return false;
     }
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::pgp_send_check;
-    use crate::config::AcceptedKey;
-    use crate::mail::pgp::{export_public, generate_key, import_keys, trust_key, Gpg};
-
-    /// What Send asks about: an unchecked key until Send Anyway accepts it,
-    /// again when the address gets a different key, and never one trusted.
-    #[test]
-    fn the_send_check_asks_once_for_each_unchecked_key() {
-        if !crate::mail::pgp::available() {
-            eprintln!("gpg not installed; skipping");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("hylki-gpg-ask-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let keyring = |name: &str| {
-            let home = root.join(name);
-            std::fs::create_dir_all(&home).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
-            }
-            Gpg::at(home)
-        };
-        let me = keyring("me");
-        let peer = keyring("peer");
-        generate_key(&me, "Me", "me@hylki.invalid", "never", "").expect("own key");
-        let fpr = generate_key(&peer, "Ada", "ada@hylki.invalid", "never", "").expect("key");
-        import_keys(&me, &export_public(&peer, &fpr).expect("exported")).expect("imported");
-        let check = |accepted: &[AcceptedKey]| {
-            pgp_send_check(
-                &me,
-                accepted,
-                "me@hylki.invalid",
-                None,
-                &["Ada <ADA@hylki.invalid>, ada@hylki.invalid"],
-                true,
-            )
-            .expect("can send")
-        };
-        let this_key = AcceptedKey {
-            addr: "ada@hylki.invalid".into(),
-            fingerprint: fpr.clone(),
-        };
-        let other_key = AcceptedKey {
-            addr: "ada@hylki.invalid".into(),
-            fingerprint: "0".repeat(40),
-        };
-        assert_eq!(check(&[]), vec![this_key.clone()], "named once");
-        assert!(check(std::slice::from_ref(&this_key)).is_empty());
-        assert_eq!(check(&[other_key]), vec![this_key.clone()]);
-        // Signing only encrypts to nobody, so there is nothing to ask.
-        let signing = pgp_send_check(
-            &me,
-            &[],
-            "me@hylki.invalid",
-            None,
-            &["ada@hylki.invalid"],
-            false,
-        );
-        assert_eq!(signing, Ok(Vec::new()));
-        trust_key(&me, &fpr, None).expect("trusted");
-        assert!(check(&[]).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }

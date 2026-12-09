@@ -8,22 +8,30 @@ pub(crate) mod attachment_io;
 pub(crate) mod attachments_gallery;
 pub(crate) mod cache_unlock;
 pub(crate) mod calendar_item;
+pub(crate) mod calendar_page;
+pub(crate) mod calendar_settings;
 pub(crate) mod carry_over;
 mod chip_flow;
 mod cloud_accounts;
+pub(crate) mod code_copied;
 mod column_bin;
 pub(crate) mod command_palette;
 pub(crate) mod compose;
+pub(crate) mod contact_from_mail;
+pub(crate) mod contact_import;
 mod contact_sources;
 mod contact_tree;
 pub(crate) mod contacts_browser;
 pub(crate) mod contacts_page;
 pub(crate) mod context_menu;
+pub(crate) mod cover_slot;
 pub(crate) mod dialog;
 pub(crate) mod drag_card;
 pub(crate) mod drop_zones;
 pub(crate) mod emoji;
+pub(crate) mod file_list;
 mod fade_label;
+pub(crate) mod flat_calendar;
 pub(crate) mod folder_picker;
 pub(crate) mod grab_pill;
 mod icon_picker;
@@ -39,6 +47,7 @@ pub(crate) mod message_row;
 pub(crate) mod message_view;
 pub(crate) mod message_window;
 pub(crate) mod notifications;
+pub(crate) mod pgp_fingerprint;
 mod pgp_keys;
 pub(crate) mod preferences;
 pub(crate) mod print_preview;
@@ -48,6 +57,7 @@ pub(crate) mod rich_editor;
 pub(crate) mod send_morph;
 mod sender_row;
 pub(crate) mod showcase;
+pub(crate) mod source_find;
 pub(crate) mod sidebar;
 mod theme_picker;
 pub(crate) mod thumbnails;
@@ -69,10 +79,10 @@ pub(crate) fn show_refresh_offline(button: &gtk::Button, offline: bool) {
     use gtk::prelude::*;
     let tip = if offline {
         crate::i18n::i18n(
-            "Offline: there is no network connection. Mail syncs again once the network is back. Click to try now, or long-press for Status Bar",
+            "Offline: there is no network connection. Mail syncs again once the network is back. Click to try now, or long-press for the status bar.",
         )
     } else {
-        crate::i18n::i18n("Refresh or long-press for Status Bar")
+        crate::i18n::i18n("Refresh, or long-press for the status bar")
     };
     button.set_tooltip_text(Some(tip.as_str()));
     if offline {
@@ -103,7 +113,7 @@ pub(crate) fn close_key() -> gtk::ShortcutController {
 /// move to another widget of its own row (the scope dropdown, a button, the
 /// popover a dropdown opens). The check waits for an idle turn because the
 /// new focus widget is not set yet while the leave event runs.
-fn close_if_focus_left_row(entry: &gtk::SearchEntry, close: impl Fn() + 'static) {
+pub(crate) fn close_if_focus_left_row(entry: &gtk::SearchEntry, close: impl Fn() + 'static) {
     use gtk::prelude::*;
     if !entry.text().trim().is_empty() {
         return;

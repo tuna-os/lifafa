@@ -1,7 +1,7 @@
 //! The main window: its size and breakpoints, and the app and window actions.
 
 use adw::prelude::*;
-use relm4::actions::{AccelsPlus, RelmAction, RelmActionGroup};
+use relm4::actions::{AccelsPlus, ActionGroupName, RelmAction, RelmActionGroup};
 use relm4::prelude::*;
 
 use crate::config;
@@ -11,8 +11,8 @@ use super::model::AppModel;
 use super::msg::AppMsg;
 use super::{
     AboutAction, AccountsAction, AppModelWidgets, ConsoleAction, FindAction, FullscreenAction,
-    PreferencesAction, PrintAction, PrintPreviewAction, RedoAction, ShortcutsAction,
-    StatusBarAction, UndoAction, WindowActionGroup,
+    OpenFileAction, PreferencesAction, PrintAction, PrintPreviewAction, RedoAction,
+    ShortcutsAction, StatusBarAction, UndoAction, UpdatesAction, WindowActionGroup,
 };
 
 /// Saves the window's size and maximized state. Only the geometry: on
@@ -33,6 +33,30 @@ pub(super) fn save_window_geometry(w: &adw::ApplicationWindow) {
     crate::config::save_window_state(width, height, maximized);
 }
 
+/// Save the geometry a second after it changes, not only on close (#642):
+/// a logout or a restart ends Hylki without a close, and with Run in
+/// Background the window was closed long before, at another size.
+fn save_geometry_on_change(window: &adw::ApplicationWindow) {
+    let due = std::rc::Rc::new(std::cell::Cell::new(false));
+    let changed = move |w: &adw::ApplicationWindow| {
+        if due.replace(true) {
+            return;
+        }
+        let (w, due) = (w.downgrade(), due.clone());
+        gtk::glib::timeout_add_seconds_local_once(1, move || {
+            due.set(false);
+            // A hidden window's size is not one the user chose.
+            if let Some(w) = w.upgrade().filter(|w| w.is_visible()) {
+                save_window_geometry(&w);
+            }
+        });
+    };
+    for property in ["default-width", "default-height", "maximized"] {
+        let changed = changed.clone();
+        window.connect_notify_local(Some(property), move |w, _| changed(w));
+    }
+}
+
 /// Exits the process the moment state is saved. Letting GTK, WebKit and
 /// the per-account worker threads tear down the normal way can abort — a
 /// Rust panic fired from a GObject dispose callback becomes SIGABRT, which
@@ -51,7 +75,127 @@ pub(super) fn exit_now(
     std::process::exit(0)
 }
 
+const MIN_HEIGHT: i32 = 360;
+
+/// The least the panes beside the docked sidebar take: the page on show's
+/// floor, or the mail's where that is wider (see `follow_content_floor`).
+pub(super) fn panes_floor(stack: &gtk::Stack) -> i32 {
+    let panes = stack.measure(gtk::Orientation::Horizontal, -1).0;
+    let mail = stack
+        .child_by_name("mail")
+        .map_or(0, |m| m.measure(gtk::Orientation::Horizontal, -1).0);
+    panes.max(mail)
+}
+
+/// Keep the phone layout's breakpoint at what is on show (#624, #728): the
+/// sidebar rail beside the panes at their floors. Narrower than that, the
+/// phone layout takes over, so the window itself goes down to a phone's
+/// width. The panes' needs change as the toolbar folds, Focus Mode hides
+/// parts of a header or the gallery opens, and each of those draws a
+/// frame, so the floor is checked after every one: an unchanged measure
+/// comes from GTK's cache. In the phone layout the panes measure as they
+/// are laid out there, so the breakpoint stays where it was last seen.
+///
+/// The day panel is not part of the floor: where it does not fit beside
+/// the panes at theirs, it floats over them. Neither the room beside the
+/// sidebar nor the panes' floor depends on where the panel is, so the
+/// choice cannot go back and forth.
+fn follow_content_floor(
+    root: &adw::ApplicationWindow,
+    widgets: &AppModelWidgets,
+    phone: std::rc::Rc<std::cell::Cell<bool>>,
+    laid_out: std::rc::Rc<std::cell::Cell<bool>>,
+    breakpoint: adw::Breakpoint,
+    rail_breakpoint: adw::Breakpoint,
+    sender: &ComponentSender<AppModel>,
+) {
+    use super::phone::{narrower_than, PHONE_HEIGHT, PHONE_WIDTH};
+    let stack = widgets.content_stack.downgrade();
+    let split = widgets.day_split.downgrade();
+    let peek = widgets.peek_split.downgrade();
+    let floor = std::rc::Rc::new(std::cell::Cell::new(0));
+    let rail_floor = std::rc::Rc::new(std::cell::Cell::new(0));
+    let float = std::rc::Rc::new(std::cell::Cell::new(false));
+    let sender = sender.input_sender().clone();
+    let fit = move |win: &adw::ApplicationWindow| {
+        let (Some(stack), Some(split), Some(peek)) = (stack.upgrade(), split.upgrade(), peek.upgrade())
+        else {
+            return;
+        };
+        // Every page has a phone layout that fits PHONE_WIDTH (#728); one
+        // that comes out wider still holds the window to its own floor
+        // rather than be cut off at the edge.
+        let mut width = PHONE_WIDTH;
+        // The breakpoint lets go a frame before the model lays the panes
+        // out for the desktop: measured then, the phone's one pane set both
+        // floors low, and the full sidebar docked for a frame.
+        let height = if phone.get() || laid_out.get() {
+            if stack.visible_child_name().as_deref() != Some("mail") {
+                width = width.max(stack.measure(gtk::Orientation::Horizontal, -1).0);
+            }
+            PHONE_HEIGHT
+        } else {
+            let panes = stack.measure(gtk::Orientation::Horizontal, -1).0;
+            let wide = super::sidebar_peek::SIDEBAR_RAIL_WIDTH as i32 + panes;
+            if floor.replace(wide) != wide {
+                breakpoint.set_condition(Some(&narrower_than(wide)));
+            }
+            // The sidebar keeps one width (the floating one's, which is the
+            // docked one's outside the phone layout, #769), so without room
+            // for it beside the panes' floor it goes to its rail rather
+            // than squeeze them. The mail's floor counts whatever page is
+            // up: Calendar's and Contacts' are far narrower, and following
+            // them alone docked the full sidebar in a half-screen window the
+            // moment one opened, where the mail and the gallery keep the
+            // rail and float the sidebar over the page.
+            let expanded = peek.max_sidebar_width().ceil() as i32 + panes_floor(&stack);
+            if rail_floor.replace(expanded) != expanded {
+                rail_breakpoint.set_condition(Some(&narrower_than(expanded)));
+            }
+            // Not laid out yet: nothing to go by.
+            if split.width() > 0 {
+                let panel = split
+                    .sidebar()
+                    .map_or(0, |p| p.measure(gtk::Orientation::Horizontal, -1).0);
+                let no_room = split.width() < panes + panel;
+                if float.replace(no_room) != no_room {
+                    let _ = sender.send(AppMsg::DayPanelFloat(no_room));
+                }
+            }
+            MIN_HEIGHT
+        };
+        if win.width_request() != width || win.height_request() != height {
+            win.set_size_request(width, height);
+        }
+    };
+    // Before the first frame too: the window opens at the floor.
+    root.connect_realize(move |win| {
+        fit(win);
+        let Some(clock) = win.frame_clock() else {
+            return;
+        };
+        let (win, fit) = (win.downgrade(), fit.clone());
+        clock.connect_after_paint(move |_| {
+            if let Some(win) = win.upgrade() {
+                fit(&win);
+            }
+        });
+    });
+}
+
 impl AppModel {
+    /// Hand the reader the window's trips into the background (#727), where
+    /// it ends its web process. Whatever hides the window counts: the close
+    /// button with Run in Background on, or the tray.
+    pub(super) fn release_reader_when_hidden(&self, root: &adw::ApplicationWindow) {
+        let reader = self.message_view.sender().clone();
+        root.connect_visible_notify(move |w| {
+            if !w.is_visible() {
+                reader.emit(crate::ui::message_view::MessageViewInput::Backgrounded);
+            }
+        });
+    }
+
     /// Restore the last window size + maximized state (Wayland can't restore
     /// position/monitor).
     pub(super) fn init_window_size(
@@ -68,25 +212,45 @@ impl AppModel {
         if self.start_fullscreen {
             root.fullscreen();
         }
+        save_geometry_on_change(root);
         // Below this width the sidebar drops to its icon rail automatically,
         // which leaves the list and the reader their room when the window is
-        // tiled to half of a 1920px screen. With a breakpoint present the window
-        // no longer derives its minimum size from its content, so pin an explicit
-        // floor: the sidebar rail (80), a list at its usual width and the reader
-        // header (~492).
-        root.set_size_request(904, 360);
+        // tiled to half of a 1920px screen. The width is a start: once laid
+        // out, it is the sidebar's beside the panes' floor (see
+        // follow_content_floor). With a breakpoint present the window
+        // no longer derives its minimum size from its content, so it is given
+        // one (see follow_content_floor).
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
             1094.0,
             adw::LengthUnit::Px,
         ));
-        {
+        // Narrower still, the phone layout (#728). Added last, it is the
+        // one that applies where both match, so either one passing says
+        // only that the window changed shape: which applies is asked then.
+        let phone = self.phone.breakpoint.clone();
+        for bp in [&narrow, &phone] {
             let s = sender.clone();
-            narrow.connect_apply(move |_| s.input(AppMsg::AutoRail(true)));
+            bp.connect_apply(move |_| s.input(AppMsg::WindowShape));
             let s = sender.clone();
-            narrow.connect_unapply(move |_| s.input(AppMsg::AutoRail(false)));
+            bp.connect_unapply(move |_| s.input(AppMsg::WindowShape));
         }
-        root.add_breakpoint(narrow);
+        let applied = self.phone.applied.clone();
+        phone.connect_apply(move |_| applied.set(true));
+        let applied = self.phone.applied.clone();
+        phone.connect_unapply(move |_| applied.set(false));
+        root.add_breakpoint(narrow.clone());
+        root.add_breakpoint(phone.clone());
+        let _ = self.phone.rail_breakpoint.set(narrow.clone());
+        follow_content_floor(
+            root,
+            widgets,
+            self.phone.applied.clone(),
+            self.phone.laid_out.clone(),
+            phone,
+            narrow,
+            sender,
+        );
         {
             let s = sender.clone();
             let guard = self.peek_transition.clone();
@@ -117,6 +281,8 @@ impl AppModel {
     ) {
         let app = relm4::main_application();
         app.add_action(&self.show_accounts_action);
+        app.add_action(&self.compose_button_action);
+        app.add_action(&self.account_rail_action);
         app.add_action(&self.focus_action);
         app.add_action(&self.reading_pane_action);
         let window = root.clone();
@@ -132,9 +298,10 @@ impl AppModel {
         });
         app.add_action(&quit);
         gtk::prelude::GtkApplicationExt::set_accels_for_action(&app, "app.quit", &["<Ctrl>q"]);
-        // Ctrl+Shift+A shows or hides the sidebar's account sections and
-        // Ctrl+Shift+C opens the console, but in a composer they are
-        // Thunderbird's Attach and Cc (#490, #491). An application key
+        // Ctrl+Shift+A shows or hides the sidebar's account sections,
+        // Ctrl+Shift+B its New Message button (#750) and Ctrl+Shift+C opens
+        // the console, but in a composer they are Thunderbird's Attach, Bcc
+        // and Cc (#490, #491). An application key
         // reaches the main window before the composer in it, so the two
         // belong to actions of their own that ask where the focus is
         // (AppMsg::ComposerKey). The menus keep the real actions, with
@@ -142,6 +309,7 @@ impl AppModel {
         // composer that had the focus before.
         for (name, keyval, accel) in [
             ("accounts-key", gtk::gdk::Key::a, "<Ctrl><Shift>a"),
+            ("compose-button-key", gtk::gdk::Key::b, "<Ctrl><Shift>b"),
             ("console-key", gtk::gdk::Key::c, "<Ctrl><Shift>c"),
         ] {
             let action = gtk::gio::SimpleAction::new(name, None);
@@ -167,12 +335,47 @@ impl AppModel {
                 &[accel],
             );
         }
+        // Ctrl+Shift+D shows or hides the calendar's day panel (#715).
+        let day_panel = gtk::gio::SimpleAction::new("day-panel", None);
+        let s = sender.clone();
+        day_panel.connect_activate(move |_, _| s.input(AppMsg::ToggleDayPanel));
+        app.add_action(&day_panel);
+        gtk::prelude::GtkApplicationExt::set_accels_for_action(
+            &app,
+            "app.day-panel",
+            &["<Ctrl><Shift>d"],
+        );
+        // F9 folds or opens the sidebar, as the sidebar button does: GNOME's
+        // key for a sidebar (Files, Text Editor, Builder).
+        let toggle_sidebar = gtk::gio::SimpleAction::new("toggle-sidebar", None);
+        let s = sender.clone();
+        toggle_sidebar.connect_activate(move |_, _| s.input(AppMsg::ToggleSidebar));
+        app.add_action(&toggle_sidebar);
+        gtk::prelude::GtkApplicationExt::set_accels_for_action(
+            &app,
+            "app.toggle-sidebar",
+            &["F9"],
+        );
+        // Ctrl+Shift+L switches the classic layout on and off (L for
+        // Layout, the menu it is in).
+        gtk::prelude::GtkApplicationExt::set_accels_for_action(
+            &app,
+            "app.classic-layout",
+            &["<Ctrl><Shift>l"],
+        );
         // Ctrl+Shift+F switches Focus Mode on and off.
         gtk::prelude::GtkApplicationExt::set_accels_for_action(
             &app,
             "app.focus-mode",
             &["<Ctrl><Shift>f"],
         );
+        // F5 checks for new mail, as Refresh does, whichever key map is
+        // on (#678).
+        let refresh = gtk::gio::SimpleAction::new("refresh", None);
+        let s = sender.clone();
+        refresh.connect_activate(move |_, _| s.input(AppMsg::Refresh));
+        app.add_action(&refresh);
+        gtk::prelude::GtkApplicationExt::set_accels_for_action(&app, "app.refresh", &["F5"]);
         // Ctrl+ / Ctrl- / Ctrl+0: message zoom, the bodies alone. The
         // = key stands in for + on layouts where + needs Shift, and the
         // keypad's keys count too, as in every browser.
@@ -231,6 +434,10 @@ pub(super) fn install_window_actions(
     group.add_action(RelmAction::<AccountsAction>::new_stateless(move |_| {
         accounts_sender.input(AppMsg::OpenSettings);
     }));
+    let updates_sender = sender.clone();
+    group.add_action(RelmAction::<UpdatesAction>::new_stateless(move |_| {
+        updates_sender.input(AppMsg::Updates(super::updates::UpdateMsg::ShowAlert));
+    }));
     let prefs_sender = sender.clone();
     group.add_action(RelmAction::<PreferencesAction>::new_stateless(move |_| {
         prefs_sender.input(AppMsg::OpenPreferences);
@@ -250,6 +457,10 @@ pub(super) fn install_window_actions(
     let preview_sender = sender.clone();
     group.add_action(RelmAction::<PrintPreviewAction>::new_stateless(move |_| {
         preview_sender.input(AppMsg::PrintPreview);
+    }));
+    let open_sender = sender.clone();
+    group.add_action(RelmAction::<OpenFileAction>::new_stateless(move |_| {
+        open_sender.input(AppMsg::PickMessageFile);
     }));
     // The status bar reveals itself for errors; this is the manual path
     // (the dedicated button is gone from the sidebar).
@@ -300,7 +511,11 @@ pub(super) fn install_window_actions(
         });
     }
     group.add_action(fullscreen);
-    group.register_for_widget(root);
+    // Known to the menus a phone shows as sheets, for Undo's grey and the
+    // Fullscreen tick.
+    let group = group.into_action_group();
+    root.insert_action_group(WindowActionGroup::NAME, Some(&group));
+    crate::ui::context_menu::register_actions(WindowActionGroup::NAME, &group);
 
     // A real accelerator rather than a key handler: GTK matches these before
     // the keystroke reaches whatever has focus, so Ctrl+? works while reading
@@ -310,6 +525,9 @@ pub(super) fn install_window_actions(
     relm4::main_application().set_accelerators_for_action::<PrintAction>(&["<Ctrl>p"]);
     relm4::main_application()
         .set_accelerators_for_action::<PrintPreviewAction>(&["<Ctrl><Shift>p"]);
+    // A window action, so Ctrl+O opens a message file from the main window
+    // and does nothing in a composer or message window (#398).
+    relm4::main_application().set_accelerators_for_action::<OpenFileAction>(&["<Ctrl>o"]);
     relm4::main_application().set_accelerators_for_action::<StatusBarAction>(&["<Ctrl><Shift>s"]);
     relm4::main_application().set_accelerators_for_action::<FindAction>(&["<Ctrl>f"]);
     relm4::main_application().set_accelerators_for_action::<FullscreenAction>(&["F11"]);

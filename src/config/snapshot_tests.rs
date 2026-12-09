@@ -146,9 +146,9 @@ fn privacy_toml() {
 /// Where `PrivacyFile::default()` (a new install) and an empty file (an
 /// upgrade from before every key) differ: the flags that record a default
 /// already applied, the section placements that `LegacySwitches` decides
-/// for an old file, and what is for a new install only (the toolbar's folded
-/// right group, single-key shortcuts, the Automatic list layout). The two
-/// default sets must keep exactly this difference.
+/// for an old file, and what is for a new install only (the account rail,
+/// the toolbar's folded right group, single-key shortcuts, the Automatic
+/// list layout, the hover actions, the sidebar button's hover). The two default sets must keep exactly this difference.
 #[test]
 fn privacy_defaults_differ_only_in_the_applied_flags() {
     let fresh = toml::Table::try_from(PrivacyFile::default()).unwrap();
@@ -362,13 +362,14 @@ drawer_height = 300
 drawer_list_view = true
 drawer_sort_desc = true
 gallery_table_view = true
-gallery_thumb_width = 200
+gallery_columns = 3
 gallery_sort = 3
 gallery_archive = false
 gallery_other = false
 gallery_folders = ["1	INBOX/Sub	1", "2	Work	0"]
 list_pane_width = 420
 contacts_pane_width = 380
+sidebar_extra_width = 120
 about_height = 500
 split_reply_height = 240
 wizard_completed = true
@@ -499,4 +500,19 @@ fn fetch_mode_names() {
         assert_eq!(fetch_mode_from_name(name), *mode);
     }
     assert_eq!(fetch_mode_from_name(Some("newer-mode")), (true, false));
+}
+
+/// A server's rejection of the preview items is believed for a week, then
+/// tried again; one saved before rejections had a time is tried at once.
+#[test]
+fn preview_rejection_runs_out() {
+    let now = 2_000_000_000;
+    assert!(rejection_current(Some(now - 60), now));
+    assert!(rejection_current(Some(now - PREVIEW_RECHECK_SECS + 1), now));
+    assert!(!rejection_current(Some(now - PREVIEW_RECHECK_SECS), now));
+    assert!(!rejection_current(None, now), "no time: from before, tried again");
+    assert!(
+        !rejection_current(Some(now + PREVIEW_RECHECK_SECS), now),
+        "a stamp far in the future does not hold forever"
+    );
 }

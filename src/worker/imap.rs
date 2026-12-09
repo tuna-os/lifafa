@@ -19,31 +19,39 @@ use crate::worker::imap::ladder::Idle;
 use crate::worker::imap::send::flush_outbox;
 use crate::worker::imap::stream::ImapIo;
 use crate::worker::imap::watch::{watch_folder, FolderWatch};
-use crate::worker::preempt::reorder_reader_loads;
+use crate::worker::preempt::{reorder_reader_loads, superseded};
 use crate::worker::{MailRequest, WorkerEvent};
 
 pub(super) mod backfill;
 mod bodies;
 pub(super) mod connect;
 mod dispatch;
+mod doubled_flags;
 pub(super) mod fetch_mode;
 mod flag_sync;
 mod folders;
 pub(super) mod gmail;
 mod handle_read;
 mod handle_send;
+mod handle_tags;
 mod handle_write;
 mod idle;
 pub(super) mod keywords;
 mod ladder;
+mod list_attributes;
 #[cfg(test)]
 mod live_copy_tests;
 #[cfg(test)]
+mod live_count_tests;
+#[cfg(test)]
 mod live_hierarchy_tests;
+#[cfg(test)]
+mod live_sweep_tests;
 #[cfg(test)]
 mod live_receipt_tests;
 #[cfg(test)]
 mod live_tests;
+mod login_pace;
 mod mutate;
 mod namespace;
 mod offline;
@@ -60,6 +68,7 @@ mod structure;
 mod summary;
 mod sweep;
 mod sync;
+mod sync_stamp;
 mod text_search;
 pub(super) mod watch;
 mod wire;
@@ -336,6 +345,9 @@ impl<E: Emit> ImapWorker<E> {
                 },
             };
             let req = reorder_reader_loads(req, &mut self.rx, &mut self.backlog);
+            if superseded(&req, &self.backlog) {
+                continue;
+            }
             self.handle(req).await;
         }
 

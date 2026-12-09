@@ -1,5 +1,5 @@
 //! Which sections, rows and tree nodes are open, and the unread counts the
-//! rows show; the rail's and Focus Mode's open state is temporary.
+//! rows show; the rail's open state is temporary.
 
 use super::tree::hidden_by_collapse;
 use super::types::{chevron_icon, UnifiedRow};
@@ -32,6 +32,8 @@ impl Sidebar {
             }
         }
         self.apply_tree_visibility(account_id);
+        self.refresh_fold_chips();
+        self.restyle_seen();
         let _ = sender.output(SidebarOutput::FolderNodeCollapsed {
             account_id,
             path,
@@ -113,21 +115,19 @@ impl Sidebar {
     /// the sidebar is the icon rail and the row's switch is on. Such a row
     /// keeps its own rail-only open state (`rail_open`).
     fn locked_row(&self, row: UnifiedRow) -> bool {
-        // Focus Mode folds every unified row the same way.
-        self.focus_fold_unified
-            || self.collapsed
-                && match row {
-                    UnifiedRow::Kind(kind) => self.rail_fold.folds_kind(kind),
-                    UnifiedRow::Favorites | UnifiedRow::Smart | UnifiedRow::Contacts => false,
-                    UnifiedRow::Filtered => self.rail_fold.folds_filtered(),
-                    UnifiedRow::Tags => self.rail_fold.folds_tags(),
-                }
+        self.collapsed
+            && match row {
+                UnifiedRow::Kind(kind) => self.rail_fold.folds_kind(kind),
+                UnifiedRow::Favorites | UnifiedRow::Smart | UnifiedRow::Contacts => false,
+                UnifiedRow::Filtered => self.rail_fold.folds_filtered(),
+                UnifiedRow::Tags => self.rail_fold.folds_tags(),
+            }
     }
 
     /// Whether the unified rows' open states are the temporary kind: the
-    /// icon rail's, or Focus Mode's. Either keeps the saved state untouched.
+    /// icon rail's, which keeps the saved state untouched.
     fn rows_temporary(&self) -> bool {
-        self.collapsed || self.focus_fold_unified
+        self.collapsed
     }
 
     /// Whether "Fold up expanded items" holds the accounts folded.
@@ -139,6 +139,9 @@ impl Sidebar {
     /// last set to there, else folded when "Fold up expanded items" covers
     /// it, else its saved state. In the full sidebar: its saved state.
     pub(super) fn row_shown_open(&self, row: UnifiedRow) -> bool {
+        if self.row_fixed_open(row) {
+            return true;
+        }
         if !self.rows_temporary() {
             return self.row_open(row);
         }
@@ -148,9 +151,19 @@ impl Sidebar {
         }
     }
 
+    /// Whether a row is always open, with no chevron: Contacts, while the
+    /// sidebar beside the account rail is its own.
+    pub(super) fn row_fixed_open(&self, row: UnifiedRow) -> bool {
+        row == UnifiedRow::Contacts && self.contacts_view
+    }
+
     /// Whether an account's section shows folded: the same rule, with the
     /// rail-only state in `rail_open_accounts`.
     pub(super) fn account_shown_folded(&self, section: &SectionData) -> bool {
+        // The account rail lists one account, all of it.
+        if self.account_rail {
+            return false;
+        }
         if !self.collapsed {
             return section.collapsed;
         }
@@ -174,24 +187,6 @@ impl Sidebar {
         }
     }
 
-    /// Focus Mode is folding the unified rows: shut every open one on
-    /// screen, animated, with its chevron turned. The rebuild that follows
-    /// draws them folded for good (see `locked_row`).
-    pub(super) fn fold_unified_rows_now(&self) {
-        if let Some(rev) = &self.unified_revealer {
-            rev.set_reveal_child(false);
-        }
-        if let Some(ch) = &self.unified_chevron {
-            ch.set_icon_name(Some(chevron_icon(false)));
-        }
-        for w in self.kind_widgets.values() {
-            w.revealer.set_reveal_child(false);
-            if let Some(ch) = &w.chevron {
-                ch.set_icon_name(Some(chevron_icon(false)));
-            }
-        }
-    }
-
     /// The unread total a unified row's folded chip shows.
     pub(super) fn row_unread(&self, row: UnifiedRow) -> u32 {
         match row {
@@ -200,7 +195,7 @@ impl Sidebar {
             UnifiedRow::Favorites => self
                 .favorite_folders
                 .iter()
-                .filter(|r| r.folder.kind != FolderKind::Sent)
+                .filter(|r| self.counts_unread(r.folder.kind))
                 .map(|r| r.folder.unread)
                 .sum(),
             UnifiedRow::Filtered => self.filtered_unread(Slot::Unified),
@@ -213,6 +208,9 @@ impl Sidebar {
     /// Open or fold a unified row's list in place (a click on its chevron,
     /// a long press in the rail), and report the section states.
     pub(super) fn toggle_row(&mut self, row: UnifiedRow, sender: &ComponentSender<Self>) {
+        if self.row_fixed_open(row) {
+            return;
+        }
         let open = !self.row_shown_open(row);
         if self.rows_temporary() {
             // Opened or folded for the rail alone: the saved state is
@@ -246,20 +244,6 @@ impl Sidebar {
         }
     }
 
-    /// Whether `row` is drawn in the tree style: Favorites, Filters, Tags
-    /// and Contacts with it chosen, out of the icon rail.
-    pub(super) fn as_heading(&self, row: UnifiedRow) -> bool {
-        self.section_style == crate::config::SectionStyle::Tree
-            && !self.collapsed
-            && matches!(
-                row,
-                UnifiedRow::Favorites
-                    | UnifiedRow::Filtered
-                    | UnifiedRow::Tags
-                    | UnifiedRow::Contacts
-            )
-    }
-
     /// Whether a unified row's total-unread chip is switched on (Settings →
     /// Sidebar → Unified → Unread counts). Sent and Tags never carry one.
     pub(super) fn chip_shown(&self, row: UnifiedRow) -> bool {
@@ -267,6 +251,17 @@ impl Sidebar {
             UnifiedRow::Kind(kind) => self.unified_chips.has(kind),
             UnifiedRow::Favorites | UnifiedRow::Filtered | UnifiedRow::Smart => true,
             UnifiedRow::Tags | UnifiedRow::Contacts => false,
+        }
+    }
+
+    /// Whether a folder of `kind` wears an unread chip. Sent never does:
+    /// what you sent is not new mail. Trash and Junk only by choice: mail
+    /// there is on its way out.
+    pub(super) fn counts_unread(&self, kind: FolderKind) -> bool {
+        match kind {
+            FolderKind::Sent => false,
+            FolderKind::Trash | FolderKind::Junk => self.trash_junk_unread,
+            _ => true,
         }
     }
 
@@ -288,7 +283,7 @@ impl Sidebar {
         if self.unified_tags_shown() && self.tags_placement == at {
             rows.push(UnifiedRow::Tags);
         }
-        if self.contacts_shown() && self.contacts_placement == at {
+        if self.contacts_placement == at {
             rows.push(UnifiedRow::Contacts);
         }
         rows
@@ -299,15 +294,10 @@ impl Sidebar {
         !self.favorite_folders.is_empty() && self.favorites_placement.shown()
     }
 
-    /// Whether Contacts is a row of the scrolling sidebar, its books
-    /// under it.
-    fn contacts_shown(&self) -> bool {
-        self.contacts_placement.shown()
-    }
-
-    /// Whether Contacts is a row of the pinned footer.
+    /// Whether Contacts is a row of the pinned footer: whenever it is
+    /// switched on, wherever else it is listed.
     pub(super) fn contacts_in_footer(&self) -> bool {
-        self.contacts_placement == crate::config::SectionPlacement::Footer
+        self.contacts_placement != crate::config::SectionPlacement::Off
     }
 
     pub(super) fn tags_open(&self, slot: Slot) -> bool {
@@ -361,7 +351,7 @@ impl Sidebar {
     /// The unread total a unified row shows: every account's folder of that
     /// kind (Drafts counts every draft, as its chips do).
     fn kind_unread(&self, kind: FolderKind) -> u32 {
-        if kind == FolderKind::Sent {
+        if !self.counts_unread(kind) {
             return 0;
         }
         self.sections
@@ -513,6 +503,8 @@ impl Sidebar {
             if let Some(s) = self.sections.iter_mut().find(|s| s.account.id == id) {
                 s.custom_expanded = expanded;
             }
+            self.refresh_fold_chips();
+            self.restyle_seen();
             let _ = sender.output(SidebarOutput::ToggleCustomFolders(id));
         }
     }

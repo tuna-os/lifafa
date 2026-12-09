@@ -1,7 +1,7 @@
 //! Folder lists: special-folder roles, where sent copies go, unread counts
 //! across a re-listing, and keys that follow a renamed folder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use relm4::prelude::*;
 
@@ -86,6 +86,21 @@ pub(super) fn merged_unread(
         .collect()
 }
 
+/// A new listing's totals (#720), keeping the one already known for a
+/// folder the listing did not count: a cached listing saved before the
+/// totals were, or a server whose listing leaves them out. A real zero
+/// comes with the folder's own count (`AppModel::take_folder_total`).
+pub(super) fn keep_known_totals(old: Option<&[Folder]>, folders: &mut [Folder]) {
+    let Some(old) = old else {
+        return;
+    };
+    for f in folders.iter_mut().filter(|f| f.total == 0) {
+        if let Some(known) = old.iter().find(|o| o.path == f.path) {
+            f.total = known.total;
+        }
+    }
+}
+
 /// Whether two listings show the same folders: same ids, paths, kinds and
 /// names, in the same order. Unread counts do not count.
 pub(super) fn same_folder_list(old: &[Folder], new: &[Folder]) -> bool {
@@ -119,7 +134,7 @@ fn rekey_folder_key(
 
 /// Why a folder can't take another inside it.
 pub(super) fn cannot_hold(name: &str) -> String {
-    i18n_f("{name} can't hold other folders.", &[("name", name)])
+    i18n_f("{name} cannot hold other folders.", &[("name", name)])
 }
 
 pub(super) fn kind_label(kind: FolderKind) -> String {
@@ -215,6 +230,7 @@ impl AppModel {
                 path: path.clone(),
                 kind: FolderKind::Custom,
                 unread: 0,
+                total: 0,
                 childless: false,
             });
             self.normalize_folders(account_id);
@@ -326,7 +342,7 @@ impl AppModel {
         let h = self.hierarchy_for_change(account_id)?;
         // Into itself or its own subtree: there is no such place.
         if dest == path || h.is_under(&dest, &path) {
-            complain(self, &i18n("A folder can't be moved into itself."));
+            complain(self, &i18n("A folder cannot be moved into itself."));
             return None;
         }
         let folders = self.folders.get(&account_id).cloned().unwrap_or_default();
@@ -345,7 +361,7 @@ impl AppModel {
         let Some(new_path) = h.child(&dest, &leaf) else {
             complain(
                 self,
-                &i18n("This account can't have folders at the top level."),
+                &i18n("This account cannot have folders at the top level."),
             );
             return None;
         };
@@ -528,7 +544,7 @@ impl AppModel {
                 rekey_folder_key(k, &key_prefix, h, path, new_path);
             }
             self.save_sidebar_state();
-            // A folder keeps its sort, under its new name.
+            // A folder keeps its sort and names, under its new name.
             let sorts = std::mem::take(&mut self.list_sorts);
             let before = sorts.keys().cloned().collect::<Vec<_>>();
             self.list_sorts = sorts
@@ -538,7 +554,28 @@ impl AppModel {
                     (k, sort)
                 })
                 .collect();
-            if !self.list_sorts.keys().eq(before.iter()) {
+            let names = std::mem::take(&mut self.list_recipients);
+            let names_before = names.keys().cloned().collect::<Vec<_>>();
+            self.list_recipients = names
+                .into_iter()
+                .map(|(mut k, on)| {
+                    rekey_folder_key(&mut k, &key_prefix, h, path, new_path);
+                    (k, on)
+                })
+                .collect();
+            let folds = std::mem::take(&mut self.list_folded_days);
+            let folds_before = folds.keys().cloned().collect::<Vec<_>>();
+            self.list_folded_days = folds
+                .into_iter()
+                .map(|(mut k, days)| {
+                    rekey_folder_key(&mut k, &key_prefix, h, path, new_path);
+                    (k, days)
+                })
+                .collect();
+            if !self.list_sorts.keys().eq(before.iter())
+                || !self.list_recipients.keys().eq(names_before.iter())
+                || !self.list_folded_days.keys().eq(folds_before.iter())
+            {
                 self.save_settings();
             }
         }
@@ -603,6 +640,30 @@ impl AppModel {
             .cloned()
     }
 
+    /// [`find_cached_message`](Self::find_cached_message) for many messages:
+    /// one pass over the caches, where one a message held the window for
+    /// minutes when thousands were dragged.
+    pub(super) fn find_cached_messages(
+        &self,
+        keys: &HashSet<(u32, u32)>,
+    ) -> HashMap<(u32, u32), Message> {
+        let accounts: HashSet<u32> = keys.iter().map(|k| k.0).collect();
+        let mut out = HashMap::with_capacity(keys.len());
+        let cached = self.message_cache.iter().map(|(k, l)| (k, &**l));
+        for ((account_id, _), msgs) in cached.chain(self.unified_slices.iter()) {
+            if !accounts.contains(account_id) {
+                continue;
+            }
+            for m in msgs {
+                let key = (*account_id, m.id);
+                if keys.contains(&key) {
+                    out.entry(key).or_insert_with(|| m.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// The IMAP folder path a message lives in (its account's folder by id).
     pub(super) fn resolve_folder_path(&self, m: &Message) -> Option<String> {
         self.folder_path(m.account_id, m.folder_id)
@@ -617,10 +678,17 @@ impl AppModel {
     /// account editor if it still exists, else the Sent folder. `None` when
     /// the account has neither — the message is sent without a copy.
     pub(super) fn sent_copy_path(&self, account_id: u32) -> Option<String> {
+        self.sent_copy_path_as(account_id, None)
+    }
+
+    /// [`Self::sent_copy_path`] for a message sent as `from` (the composer's
+    /// From alias; `None` for the account's own address), which may leave
+    /// through an alias's own SMTP and so need a copy after all (#640).
+    pub(super) fn sent_copy_path_as(&self, account_id: u32, from: Option<&str>) -> Option<String> {
         let cfg = self.account_config(account_id);
         // The server files its own copy: appending a second one is what makes
         // a Gmail account show every sent message twice.
-        if cfg.is_some_and(|c| c.server_saves_sent) {
+        if cfg.is_some_and(|c| c.server_files_sent(from)) {
             return None;
         }
         let chosen = cfg.and_then(|c| c.sent_copy_path.as_deref());
@@ -652,6 +720,7 @@ mod tests {
             path: path.into(),
             kind: FolderKind::Custom,
             unread,
+            total: 0,
             childless: false,
         }
     }
@@ -666,6 +735,7 @@ mod tests {
             path: path.to_string(),
             kind,
             unread: 0,
+            total: 0,
             childless: false,
         };
         let mut folders = vec![
@@ -704,6 +774,7 @@ mod tests {
                 path: "INBOX".into(),
                 kind: FolderKind::Inbox,
                 unread: 0,
+                total: 0,
                 childless: false,
             },
             Folder {
@@ -713,6 +784,7 @@ mod tests {
                 path: "Sent".into(),
                 kind: FolderKind::Sent,
                 unread: 0,
+                total: 0,
                 childless: false,
             },
         ];
@@ -738,6 +810,7 @@ mod tests {
             path: path.to_string(),
             kind,
             unread: 0,
+            total: 0,
             childless: false,
         };
         let folders = vec![
@@ -795,6 +868,19 @@ mod tests {
     }
 
     #[test]
+    fn a_listing_keeps_the_totals_it_did_not_count() {
+        let with = |id, path: &str, total| Folder {
+            total,
+            ..folder(id, path, 0)
+        };
+        let old = vec![with(1, "INBOX", 40), with(2, "A", 7)];
+        let mut new = vec![with(1, "A", 0), with(2, "INBOX", 41), with(3, "B", 0)];
+        keep_known_totals(Some(&old), &mut new);
+        let totals: Vec<u32> = new.iter().map(|f| f.total).collect();
+        assert_eq!(totals, vec![7, 41, 0]);
+    }
+
+    #[test]
     fn folder_lists_compare_without_their_counts() {
         let a = vec![folder(1, "INBOX", 5), folder(2, "A", 3)];
         let mut b = a.clone();
@@ -832,6 +918,7 @@ mod tests {
             path: path.to_string(),
             kind: FolderKind::Custom,
             unread: 0,
+            total: 0,
             childless: false,
         };
         // Byte six falls inside a character in these top-level paths.
@@ -884,6 +971,7 @@ mod tests {
             path: path.into(),
             kind: FolderKind::Custom,
             unread: 0,
+            total: 0,
             childless: false,
         };
         assert_eq!(

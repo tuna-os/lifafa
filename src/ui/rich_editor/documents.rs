@@ -6,11 +6,12 @@ use super::fonts::EDITOR_FONT;
 use super::fonts::{body_font, font_style};
 use super::scripts::{
     EMOJI_SCRIPT, FOLD_SCRIPT, GRAMMAR_SCRIPT, HISTORY_SCRIPT, LINES_SCRIPT, PASTE_SCRIPT,
-    TABLES_SCRIPT,
+    SHEETS_SCRIPT, TABLES_SCRIPT,
 };
 use super::signature::{find_src_attr, quoted_value};
 use super::toolbar::js_str;
 use crate::i18n::i18n;
+use webkit6::prelude::WebViewExt;
 
 /// The contentEditable HTML document, themed for light/dark. Its ground is
 /// the theme's own view background (#148), read through `webview`, so a
@@ -29,8 +30,8 @@ pub(super) fn document(
     webview: &webkit6::WebView,
     image_policy: &str,
     plain: bool,
+    dark: bool,
 ) -> String {
-    let dark = adw::StyleManager::default().is_dark();
     let scheme = if dark { "dark" } else { "light" };
     let (ground, _, _) = crate::ui::message_view::theme_grounds_for(webview, dark);
     let paste_rich = !crate::config::load_privacy().paste_plain;
@@ -51,7 +52,7 @@ pub(super) fn document(
          window.__hylkiFoldQuote={fold_quote};\
          window.__hylkiFoldTips={fold_tips};\
          window.__hylkiPlain={plain};</script>\
-         {LINES_SCRIPT}{PASTE_SCRIPT}{FOLD_SCRIPT}{HISTORY_SCRIPT}{EMOJI_SCRIPT}\
+         {LINES_SCRIPT}{SHEETS_SCRIPT}{PASTE_SCRIPT}{FOLD_SCRIPT}{HISTORY_SCRIPT}{EMOJI_SCRIPT}\
          {GRAMMAR_SCRIPT}{TABLES_SCRIPT}"
     );
     let (plain_attr, plain_css) = if plain {
@@ -115,6 +116,11 @@ pub(super) fn document(
               ground it was designed for. */\
            blockquote.hylki-quote-mail{{background:#ffffff;color:#1e1e1e;\
              color-scheme:light;}}\
+           /* So is a spreadsheet's table (#623), black on white as the\
+              program drew it: its black lines vanish on a dark ground. */\
+           table.hylki-sheet{{background:#ffffff;color:#000000;\
+             color-scheme:light;}}\
+           table.hylki-sheet a{{color:#0000ee;}}\
            .hylki-sig{{opacity:0.85;}}\
            /* The font set for new messages is for what is written here,\
               the signature included (#548), which its editor shows in that\
@@ -156,8 +162,7 @@ pub(super) fn document(
 /// The text goes in after a newline: an HTML parser drops the first newline
 /// of a textarea's content, which took the blank line a Markdown reply opens
 /// with and left the caret on the quote's "wrote:" line.
-pub(super) fn source_document(text: &str, webview: &webkit6::WebView) -> String {
-    let dark = adw::StyleManager::default().is_dark();
+pub(super) fn source_document(text: &str, webview: &webkit6::WebView, dark: bool) -> String {
     let scheme = if dark { "dark" } else { "light" };
     let (ground, _, _) = crate::ui::message_view::theme_grounds_for(webview, dark);
     format!(
@@ -234,8 +239,8 @@ pub(super) fn preview_document(
     html: &str,
     webview: &webkit6::WebView,
     image_policy: &str,
+    dark: bool,
 ) -> String {
-    let dark = adw::StyleManager::default().is_dark();
     let scheme = if dark { "dark" } else { "light" };
     let (ground, _, _) = crate::ui::message_view::theme_grounds_for(webview, dark);
     format!(
@@ -311,6 +316,8 @@ pub(super) fn reground(weak: &gtk::glib::WeakRef<webkit6::WebView>, dark: bool) 
     gtk::glib::idle_add_local_once(move || {
         let Some(v) = weak.upgrade() else { return };
         let (ground, _, _) = crate::ui::message_view::theme_grounds_for(&v, dark);
+        // The surface follows the document's new ground (see rich_editor/setup.rs).
+        v.set_background_color(&crate::ui::message_view::ground_rgba(&ground));
         let scheme = if dark { "dark" } else { "light" };
         exec(
             &v,
