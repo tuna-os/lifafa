@@ -15,7 +15,6 @@ src/app/demo.rs
 src/app/filter_forward.rs
 src/app/msg.rs
 src/app/outbox.rs
-src/app/outgoing.rs
 src/app/prefill.rs
 src/app/receipts.rs
 src/app/router.rs

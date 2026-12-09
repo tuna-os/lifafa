@@ -187,7 +187,6 @@ impl Compose {
         widgets: &ComposeWidgets,
         sender: &ComponentSender<Self>,
     ) {
-        self.on_tuta_recipients_changed(widgets, sender);
         self.key_generation += 1;
         self.show_key_badges(widgets);
         if !crate::mail::pgp::available() && std::env::var_os("HYLKI_DEMO").is_none() {

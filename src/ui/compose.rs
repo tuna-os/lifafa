@@ -1022,7 +1022,10 @@ impl Component for Compose {
                 }
                 ComposeInput::ToggleEncrypt(on) => self.on_toggle_encrypt(on, widgets, &sender),
                 ComposeInput::ToggleConfidential(on) => self.on_toggle_confidential(on, widgets),
-                ComposeInput::RecipientsChanged => self.on_recipients_changed(widgets, &sender),
+                ComposeInput::RecipientsChanged => {
+                    self.on_tuta_recipients_changed(widgets, &sender);
+                    self.on_recipients_changed(widgets, &sender);
+                }
                 ComposeInput::TutaLookup(token) => self.on_tuta_lookup(token, widgets, &sender),
                 ComposeInput::TutaKnown {
                     generation,
