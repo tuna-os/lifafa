@@ -27,7 +27,8 @@ run-name: Fork release ${{ inputs.ref || github.ref_name }}
 #
 # What makes a run fast (fork/README.md, "Building"):
 #   - Flathub's builder image already holds the GNOME runtime and SDK; the
-#     Rust and Go SDK extensions are cached per arch and extension commit.
+#     Rust, Go and LLVM SDK extensions are cached per arch and extension
+#     commit.
 #   - flatpak-builder's state directory is cached per arch, SDK and Rust
 #     extension commit: its module cache (poppler and the dictionaries are
 #     reused while their sources are unchanged), its downloads, and under
@@ -72,6 +73,8 @@ permissions:
 env:
   RUST_EXTENSION: org.freedesktop.Sdk.Extension.rust-stable//25.08
   GO_EXTENSION: org.freedesktop.Sdk.Extension.golang//25.08
+  # libclang for Sequoia's OpenSSL bindings (manifest sdk-extensions, #31).
+  LLVM_EXTENSION: org.freedesktop.Sdk.Extension.llvm20//25.08
   # The size above which the cargo target directories are dropped instead of
   # cached, so stale crates cannot pile up against GitHub's 10 GB per repo.
   CARGO_TARGET_CAP_MB: 5000
@@ -172,10 +175,11 @@ jobs:
           sdk=$(flatpak info --show-commit org.gnome.Sdk//50)
           rust=$(flatpak remote-info --user --show-commit flathub "$RUST_EXTENSION")
           go=$(flatpak remote-info --user --show-commit flathub "$GO_EXTENSION")
-          echo "org.gnome.Sdk//50 $sdk, $RUST_EXTENSION $rust, $GO_EXTENSION $go"
+          llvm=$(flatpak remote-info --user --show-commit flathub "$LLVM_EXTENSION")
+          echo "org.gnome.Sdk//50 $sdk, $RUST_EXTENSION $rust, $GO_EXTENSION $go, $LLVM_EXTENSION $llvm"
           state="flatpak-state-${{ matrix.arch }}-${sdk:0:12}-${rust:0:12}-"
           {
-            echo "extensions=flatpak-extensions-${{ matrix.arch }}-${rust:0:12}-${go:0:12}"
+            echo "extensions=flatpak-extensions-${{ matrix.arch }}-${rust:0:12}-${go:0:12}-${llvm:0:12}"
             echo "state-prefix=$state"
             echo "state=$state$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
@@ -187,7 +191,7 @@ jobs:
           path: ~/.local/share/flatpak
           key: ${{ steps.refs.outputs.extensions }}
 
-      - name: Install the Rust and Go SDK extensions
+      - name: Install the Rust, Go and LLVM SDK extensions
         if: steps.extensions.outputs.cache-hit != 'true'
         run: |
           install_ref() {
@@ -205,6 +209,8 @@ jobs:
           install_ref "$RUST_EXTENSION"
           # The Proton helper (native/proton-unofficial-sdk) is Go.
           install_ref "$GO_EXTENSION"
+          # libclang for Sequoia's OpenSSL bindings.
+          install_ref "$LLVM_EXTENSION"
 
       - name: Cache the SDK extensions
         if: steps.extensions.outputs.cache-hit != 'true' && !startsWith(github.ref, 'refs/tags/')
