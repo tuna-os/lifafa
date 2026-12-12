@@ -284,6 +284,10 @@ msgstr "Leesvenster"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Takenlijst"
+
 msgid "Focus Mode"
 msgstr "Focusmodus"
 
@@ -1332,6 +1336,10 @@ msgstr "Verwijder elke tag"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Laad altijd externe inhoud"
+
 msgid "Print the message you are reading"
 msgstr "Druk het bericht af dat je aan het lezen bent"
 
@@ -1759,6 +1767,10 @@ msgstr "De renderer wordt toegepast de volgende keer dat Hylki start."
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "Wijzigingen zijn van toepassing na een herstart."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Selectie wissen"
 
 msgid "Edit this message"
 msgstr "Bewerk dit bericht"
@@ -2269,6 +2281,10 @@ msgstr "Berichten zoeken (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Zoeken, filteren en sorteren"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Afdrukvoorbeeld (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -4134,6 +4150,10 @@ msgstr "E-mail niet-versleuteld opslaan?"
 msgid "Store Unencrypted"
 msgstr "Onversleuteld opslaan"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Tag bewerken"
+
 msgid "New Event"
 msgstr "Nieuw evenement"
 
@@ -4232,6 +4252,15 @@ msgstr "Definitief verwijderen"
 msgid ""
 "Delete only this event, this and the ones after it, or every event in the "
 "series."
+msgstr ""
+
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Definitief verwijderen"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
 msgstr ""
 
 msgid "Only This Event"
@@ -6792,6 +6821,9 @@ msgstr "Laatste 14 dagen"
 msgid "Older"
 msgstr "Ouder"
 
+msgid "Double-click to open in a new window"
+msgstr "Dubbelklik om in een nieuw venster te openen"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "{n} gesprek geselecteerd"
@@ -6883,9 +6915,6 @@ msgstr "Geciteerde tekst verbergen"
 
 msgid "Copy Address"
 msgstr "Adres kopiëren"
-
-msgid "Double-click to open in a new window"
-msgstr "Dubbelklik om in een nieuw venster te openen"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -7748,6 +7777,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Voeg een woord toe"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Zijbalk schakelen"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Onderkant van het venster"
+
 msgid "All Inboxes"
 msgstr "Alle postvakken IN"
 
@@ -8085,6 +8122,14 @@ msgstr ""
 msgid "Attachments on each message"
 msgstr "Bijlagen bij elk bericht"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Toon het bericht zoals het wordt verzonden"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Verzend het bericht dat je schrijft"
+
 msgid "Attachment drawer"
 msgstr "Bijlagelade"
 
@@ -8415,6 +8460,10 @@ msgstr ""
 msgid "Show New Message button"
 msgstr "Toon bericht"
 
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Positie van antwoordredacteur"
+
 msgid "Open at startup"
 msgstr "Openen bij opstarten"
 
@@ -8740,6 +8789,91 @@ msgstr "Link invoegen"
 
 msgid "Insert"
 msgstr "Invoegen"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Kan de taak niet toevoegen: {e}"
+
+#, fuzzy
+msgid "All Tasks"
+msgstr "Alle sleutels"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "vervalt {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Takenlijst"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Takenlijst"
+
+msgid "Overdue"
+msgstr ""
+
+#, fuzzy
+msgid "This Week"
+msgstr "Deze map"
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Vervaldatum"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "E-mailcache niet geconverteerd"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Markeren als gelezen"
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Alias toevoegen"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Takenlijst"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Google en Microsoft 365 loggen in via GNOME Online Accounts. Voeg daar het "
+"account toe met Contacten ingeschakeld en het wordt hier vermeld."
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Nieuwe taak"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Vandaag"
+
+#, fuzzy
+msgid "Due Tomorrow"
+msgstr "morgen"
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "“{name}” verwijderen?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy
 msgid "Show or hide favorites"

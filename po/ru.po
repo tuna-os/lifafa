@@ -284,6 +284,10 @@ msgstr "Панель чтения"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Список задач"
+
 msgid "Focus Mode"
 msgstr "Режим фокусировки"
 
@@ -1359,6 +1363,10 @@ msgstr "Удалить все теги"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Показать удалённое содержимое"
+
 msgid "Print the message you are reading"
 msgstr "Печать открытого сообщения"
 
@@ -1798,6 +1806,10 @@ msgstr "Средство визуализации применяется при 
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "Изменения вступят в силу после перезагрузки."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Снять выделение"
 
 msgid "Edit this message"
 msgstr "Редактировать сообщение"
@@ -2320,6 +2332,10 @@ msgstr "Поиск сообщений (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Поиск, фильтры и сортировка"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Предпросмотр печати (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -4245,6 +4261,10 @@ msgstr "Хранить почту в незашифрованном виде?"
 msgid "Store Unencrypted"
 msgstr "Хранить без шифрования"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Редактировать тег"
+
 msgid "New Event"
 msgstr "Новое событие"
 
@@ -4347,6 +4367,15 @@ msgstr "Удалить навсегда"
 msgid ""
 "Delete only this event, this and the ones after it, or every event in the "
 "series."
+msgstr ""
+
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Удалить навсегда"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
 msgstr ""
 
 msgid "Only This Event"
@@ -7086,6 +7115,9 @@ msgstr "Последние 14 дней"
 msgid "Older"
 msgstr "Старше"
 
+msgid "Double-click to open in a new window"
+msgstr "Дважды щёлкните, чтобы открыть в новом окне"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "Выбрана {n} переписка"
@@ -7177,9 +7209,6 @@ msgstr "Скрыть цитируемый текст"
 
 msgid "Copy Address"
 msgstr "Копировать адрес"
-
-msgid "Double-click to open in a new window"
-msgstr "Дважды щёлкните, чтобы открыть в новом окне"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -8050,6 +8079,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Добавить слово"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Показать/скрыть боковую панель"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Нижняя часть окна"
+
 msgid "All Inboxes"
 msgstr "Все входящие"
 
@@ -8388,6 +8425,14 @@ msgstr "При порядке чтения редактор ответа рас�
 msgid "Attachments on each message"
 msgstr "Вложения в каждом сообщении"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Показать сообщение в том виде, в котором оно будет отправлено"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Отправить создаваемое сообщение"
+
 msgid "Attachment drawer"
 msgstr "Панель вложений"
 
@@ -8718,6 +8763,10 @@ msgstr ""
 msgid "Show New Message button"
 msgstr "Показать сообщение"
 
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Позиция редактора ответа"
+
 msgid "Open at startup"
 msgstr "Открывать при запуске"
 
@@ -9047,6 +9096,93 @@ msgstr "Вставить ссылку"
 
 msgid "Insert"
 msgstr "Вставить"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Не удалось добавить задачу: {e}"
+
+#, fuzzy
+msgid "All Tasks"
+msgstr "Все ключи"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "срок действия истекает {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Список задач"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Список задач"
+
+msgid "Overdue"
+msgstr ""
+
+#, fuzzy
+msgid "This Week"
+msgstr "Эта папка"
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Срок исполнения"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Кэш почты не преобразован"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Отметить как прочитанное"
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Добавить псевдоним"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Список задач"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Вход в Google и Microsoft 365 выполняется через «Сетевые учётные записи "
+"GNOME». Добавьте там учётную запись с включёнными контактами, и она появится "
+"здесь."
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Новая задача"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Сегодня"
+
+#, fuzzy
+msgid "Due Tomorrow"
+msgstr "завтра"
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Удалить «{name}»?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -11886,9 +12022,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Архивировать это сообщение"
-
-#~ msgid "Show remote content"
-#~ msgstr "Показать удалённое содержимое"
 
 #~ msgid "Block remote content"
 #~ msgstr "Блокировать удалённое содержимое"

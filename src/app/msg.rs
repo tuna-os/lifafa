@@ -143,13 +143,21 @@ pub(crate) enum AppMsg {
     ImportCalendarFile(std::path::PathBuf),
     /// What the calendar asks of the rest of the app.
     Calendar(crate::ui::calendar_page::CalendarOutput),
+
+    // ---- on_side_panel (side_panel.rs) ----
     /// Show or hide the calendar's day panel (Ctrl+Shift+D).
     ToggleDayPanel,
-    /// Whether the day panel floats over the panes, there being no room
+    /// Show or hide the task panel (Ctrl+Shift+O, #783).
+    ToggleTaskPanel,
+    /// Whether the side panel floats over the panes, there being no room
     /// to dock it beside them.
-    DayPanelFloat(bool),
-    /// The floating day panel was put away from the panel itself.
-    DayPanelDismissed,
+    SidePanelFloat(bool),
+    /// The floating side panel was put away from the panel itself.
+    SidePanelDismissed,
+    /// What the task panel asks of the rest of the app.
+    Tasks(crate::ui::task_panel::TaskOutput),
+
+    // ---- on_gallery (gallery.rs) ----
     /// Download an attachment the gallery knows of but has never fetched.
     GalleryFetch {
         account_id: u32,
@@ -472,6 +480,9 @@ pub(crate) enum AppMsg {
     /// Ctrl+Shift+T: the open message's plain text, or its formatted text
     /// (#747).
     TogglePlainText,
+    /// Ctrl+I: load the reader's blocked remote content, as the banner's
+    /// Load does (#785).
+    LoadRemoteContent,
 
     // ---- on_attachments (attachments.rs) ----
     /// Download a specific message's attachments (from a popout window).
@@ -495,6 +506,7 @@ pub(crate) enum AppMsg {
         account_id: u32,
         id: u32,
         index: usize,
+        inner: Option<usize>,
         action: crate::ui::message_view::ChipAction,
     },
     /// The drawer's "Show in Message": scroll the reader to the message this
@@ -1482,6 +1494,16 @@ pub(crate) enum AppMsg {
         y: f64,
         hit: crate::ui::message_view::MenuHit,
         popout: Option<(u32, u32)>,
+    },
+
+    // ---- on_quote_selection (quote_selection.rs) ----
+    /// Quote Selection in a message's menu (#775): an answer to `message`
+    /// that quotes only `html`, the text selected in it.
+    QuoteSelection {
+        quote_in: super::quote_selection::QuoteIn,
+        message: Box<Message>,
+        html: String,
+        window: bool,
     },
 
     // ---- on_prefs_data (prefs_data.rs) ----

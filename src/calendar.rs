@@ -7,6 +7,7 @@
 //! `.ics` file where there is nowhere to write them.
 
 pub(crate) mod accounts;
+pub(crate) mod answer;
 mod demo;
 mod eds;
 mod eds_cal;
@@ -18,6 +19,7 @@ pub(crate) mod model;
 pub(crate) mod prefs;
 pub(crate) mod recur;
 pub(crate) mod store;
+pub(crate) mod tasks;
 pub(crate) mod time;
 pub(crate) mod tree;
 

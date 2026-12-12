@@ -257,6 +257,7 @@ for path in (ICON, icon_symbolic, *icon_png.values()):
 # --- Files named after the app ID -------------------------------------------
 expected_files = [
     "data/co.hyprlab.Hylki.desktop",
+    "data/co.hyprlab.Hylki.Calendar.desktop",
     "data/co.hyprlab.Hylki.metainfo.xml",
     "data/co.hyprlab.Hylki.Restart.service",
     "data/icons/hicolor/256x256/apps/co.hyprlab.Hylki.png",
@@ -306,6 +307,8 @@ sub(service, r"^Name=co\.hyprlab\.Hylki\.Restart$", literal(f"Name={APP_ID}.Rest
 desktop = f"data/{APP_ID}.desktop"
 sub(desktop, r"^Icon=co\.hyprlab\.Hylki$", literal(f"Icon={APP_ID}"), count=1)
 sub(desktop, r"^StartupWMClass=co\.hyprlab\.Hylki$", literal(f"StartupWMClass={APP_ID}"), count=1)
+calendar_desktop = f"data/{APP_ID}.Calendar.desktop"
+sub(calendar_desktop, r"^Icon=co\.hyprlab\.Hylki$", literal(f"Icon={APP_ID}"), count=1)
 metainfo = f"data/{APP_ID}.metainfo.xml"
 sub(metainfo, r"<id>co\.hyprlab\.Hylki</id>", literal(f"<id>{APP_ID}</id>"), count=1)
 sub("resources/hylki.gresource.xml", r"icons/scalable/apps/co\.hyprlab\.Hylki\.svg",
@@ -362,6 +365,7 @@ for variant, color in (("black", "#1b1e32"), ("white", "#ffffff")):
     )
 desktop_comment = os.environ["DESKTOP_COMMENT"]
 sub(desktop, r"^Name=Hylki$", literal(f"Name={APP_NAME}"), count=1)
+sub(calendar_desktop, r"^Name=Hylki$", literal(f"Name={APP_NAME}"), count=1)
 sub(desktop, r"^Comment=.*$", literal(f"Comment={desktop_comment}"), count=1)
 # Not a rename of Vireo or Veem: those are upstream's own predecessors.
 sub(desktop, r"^# Earlier names.*\nX-Flatpak-RenamedFrom=.*\n", "", count=1)
@@ -442,7 +446,6 @@ expected_strings = {
     "src/app/palette.rs": "Quit Hylki entirely",
     "src/app/tray/indicator.rs": "Open Hylki",
     "src/app/hand_off.rs": "Send {n} files with Hylki",
-    "src/ui/preferences/pages/privacy.rs": "Hylki collects no telemetry",
     "src/contacts/contact_sources.rs": "Hylki Address Book",
     "src/services/oauth/flow.rs": "<title>Hylki",
 }

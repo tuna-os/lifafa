@@ -1,11 +1,13 @@
 [package]
 name = "hylki"
-version = "2.0.0"
+version = "2.1.1"
 edition = "2021"
 description = "A clean, fast GNOME-native email client"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/hyprlab/hylki"
 homepage = "https://hylki.hyprlab.co"
+# src/bin/ holds a helper only the Flatpak installs.
+default-run = "hylki"
 
 [features]
 # The community beta channel: "Hylki (beta)" branding, app ID
@@ -96,6 +98,9 @@ sequoia-openpgp = { version = "2.5", default-features = false, features = ["cryp
 openpgp-cert-d = "0.3"
 sequoia-keystore-backend = "0.7"
 sequoia-keystore-softkeys = "0.7"
+# The trust `sq pki link` and `sq pki vouch` record in the certificate store,
+# read the way sq reads it, so a key sq authenticates is trusted here too.
+sequoia-wot = { version = "0.15", default-features = false }
 
 # Gravatar (opt-in): MD5 of the email + a simple blocking HTTPS fetch
 ureq = { version = "2", features = ["json"] }
