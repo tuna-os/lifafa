@@ -196,8 +196,10 @@ The workflow keeps its builds fast with caches:
   together make the cached state about 1.45 GB per arch instead of 1.05 GB.
 
 A local build follows the same steps as `fork-release.yml`. It needs
-`flatpak-builder`, the GNOME 50 SDK, and the `rust-stable` and `golang`
-extensions for 25.08 (see [HELPERS.md](HELPERS.md)), and
+`flatpak-builder`, the GNOME 50 SDK, and the `rust-stable`, `golang` and
+`llvm20` extensions for 25.08 (`golang` for the helpers, see
+[HELPERS.md](HELPERS.md); `llvm20` for the libclang that Sequoia's OpenSSL
+bindings are generated with, as the manifest's `sdk-extensions` says), and
 `flatpak-cargo-generator.py` from
 [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo),
 which writes `cargo-sources.json` and runs on Python 3 with the `aiohttp` and
