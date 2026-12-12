@@ -99,6 +99,7 @@ const SHORTCUT_HELP: &[(&str, &[(&str, &str)])] = &[
                 "Ctrl+Shift+T",
                 i18n_noop("Show the plain text or the formatted text"),
             ),
+            ("Ctrl+I", i18n_noop("Load remote content")),
             ("Ctrl+P", i18n_noop("Print the message you are reading")),
             ("Ctrl+Shift+P", i18n_noop("Preview before printing")),
         ],
@@ -425,6 +426,11 @@ impl AppModel {
                 i18n("Day Panel"),
                 view.clone(),
                 Box::new(|| AppMsg::ToggleDayPanel),
+            );
+            go(
+                i18n("Task Panel"),
+                view.clone(),
+                Box::new(|| AppMsg::ToggleTaskPanel),
             );
         }
         go(

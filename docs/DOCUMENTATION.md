@@ -295,7 +295,10 @@ time. Right-clicking its circle, or holding it on a touch screen,
 opens the account's menu, as its header has in the classic layout. Clicking the item already picked goes back to its Inbox, or to All
 Inboxes. When Hylki opens a folder by itself, from a notification or **Go to
 Message**, the strip moves to that folder's account. Collapsed, the sidebar is
-the strip alone, with Refresh at its head. Focus Mode keeps the strip and
+the strip alone, with Refresh at its head. **Settings → Sidebar → Refresh
+button position** set to **Bottom of the sidebar** puts Refresh in the strip
+above the gear instead, folded or not, and the circles move up into its
+place; the classic layout keeps it at the top, and the setting is greyed out there. Focus Mode keeps the strip and
 folds the sidebar down to it while it is on.
 **Show Accounts** off (the main menu, <kbd>Ctrl+Shift+A</kbd> or **Settings →
 Sidebar → Show accounts**) leaves the strip with the unified views alone, as
@@ -1144,7 +1147,7 @@ Nextcloud), those of [CardDAV accounts](#carddav-accounts) with
 Without Evolution Data Server, Hylki keeps calendars of its own as `.ics`
 files in `~/.local/share/hylki/calendars/`. The switch at the top of
 **Settings → Calendars** turns the calendar off altogether: the row, the
-day panel and the reminders go. The launcher's **Calendar** action opens Hylki on it.
+day panel, the task panel and the reminders go. The launcher's **Calendar** action opens Hylki on it.
 
 To make Hylki the desktop's calendar, choose **Hylki** under **Calendar** in
 GNOME Settings → Apps → Default Apps. The calendar in the clock menu then
@@ -1195,7 +1198,9 @@ the people invited and where each stands, the notes, and **Join Meeting**
 when it links to Zoom, Google Meet, Teams, Webex, Jitsi or a similar
 service. A meeting someone else organized has **Accept**, **Maybe** and
 **Decline**, which mail the organizer the answer from your account and
-keep it in your copy. Double-click, or **Edit**, for the editor.
+keep it in your copy. For a repeating meeting they ask whether the answer is
+for that event only, that one and the ones after it, or all of them.
+Double-click, or **Edit**, for the editor.
 
 Drag an event to move it, and drag its bottom edge to make it longer or
 shorter; times snap to the quarter hour, and Ctrl and the wheel make the
@@ -1234,6 +1239,48 @@ and calendar, and whether declined meetings show. **Show reminders** decides who
 leaves them to Evolution Data Server's alarm service where it runs, as it
 does on GNOME, and shows them here otherwise; **Always** and **Never** do
 what they say.
+
+### Tasks
+
+The **task panel** shows the task lists down the right of the window, in
+the day panel's place, beside the mail, Contacts, the attachments or the
+calendar. The tasks button at the right of the reader's toolbar or of the
+calendar's header, **Main Menu → Layout → Task Panel** or Ctrl+Shift+O
+shows and hides it, and puts the day panel away while it shows.
+
+The lists are the ones Evolution Data Server keeps in step with their
+servers: Google Tasks and Microsoft To Do from GNOME Online Accounts (with
+**Calendar** switched on for the account), Nextcloud and other CalDAV
+servers, and lists on this computer. A change made here reaches the server
+and the other apps that read it, Endeavour and Evolution among them, and a
+change made elsewhere shows up here. **Refresh** in the panel's header asks
+the servers for changes, and the accounts for lists made since; the panel
+asks again every few minutes while it is open.
+
+The list at the top of the panel picks one task list, or **All Tasks**.
+Tasks are grouped as **Overdue**, **Today**, **Tomorrow**, **This Week**,
+**Later** and **No Due Date**, a subtask under its task unless it is due at
+another time. Completed tasks are folded under **Completed** at the end, the
+latest 100 listed.
+
+- Type in the field at the top and press Enter to add a task to the list
+  shown, or with **All Tasks** to the list used last. A day in the text sets
+  the due date and is left out of the title: "Pay rent on Friday". **+**
+  opens the full dialog, with the list, the due date and a note.
+- The circle completes a task, and its subtasks with it; **Undo** in the
+  notice that follows takes it back. A repeating task moves on to the next
+  day it is due instead, except on Microsoft 365 and Exchange, whose
+  servers do that themselves.
+- A click opens a task to change its title, list, due date or note, or to
+  delete it. A task with subtasks stays in its list, since the subtasks
+  would lose it.
+- The right-click menu sets the due date to today, tomorrow or a week from
+  today, or takes it away, and deletes the task. **Delete** does too. A
+  task with subtasks asks first and takes them with it.
+
+Tasks made from a message with **Create Task…** (see
+[Events and tasks from mail](#events-and-tasks-from-mail)) go to the same
+lists. Without Evolution Data Server there are no task lists.
 
 ### CalDAV accounts
 
@@ -1485,6 +1532,14 @@ reach the folded quote, such as Select All and Delete, opens it instead of
 removing text that cannot be seen; the next one removes it. Markdown and
 HTML source show the quote as source. **Settings → Composing → Fold quoted
 text**, on by default, switched off, opens every quote in full.
+
+To quote only part of a message, select the text in the reader, right-click
+it and choose Reply, Reply All or Forward under **Quote Selection**. The
+quote keeps paragraphs, lists, links, tables, bold and italics, without the
+sender's colors, fonts and pictures, and opens unfolded. Text selected in an
+older quote stays marked as one. A forward made this way leaves the
+message's attachments out; **Forward** itself still takes them along. Every
+other way to answer quotes the whole message, whatever is selected.
 
 A message that was replied to shows a reply arrow in the message list, one
 that was forwarded a forward arrow, and one that was both shows both. A
@@ -2303,8 +2358,26 @@ to GnuPG:
   (`checked-keys.toml`), since gpg cannot sign a key it cannot read. As with
   other keys, the check covers the addresses the key has at the time.
 
-Your own v6 keys are used from Sequoia's key store, the soft keys that
-`sq key import` and `sq key generate` keep in
+Keys that are only in Sequoia's stores are used from there as well, whatever
+their version. `sq` makes v4 keys unless it is given `--profile rfc9580`, and
+neither a key it makes nor a certificate `sq cert import` adds reaches GnuPG.
+Hylki lists them under *Settings → OpenPGP* and treats them as it treats v6
+keys: their signatures are checked, mail to them is encrypted by Hylki, and
+**Trust…** records the check in `checked-keys.toml`. A key GnuPG has too is
+left to GnuPG and listed once. The keys `sq` keeps in the store for its own
+records, its trust root and the authorities it makes for where a key came
+from, are not listed.
+
+A key in the store that `sq` authenticates is trusted in Hylki as well, for
+the addresses `sq` authenticates: one you linked with `sq pki link add`, or
+one vouched for (`sq pki vouch add`) by a key you linked as an authority, as
+your own keys are after `sq key generate --own-key`. Hylki reads this the way
+`sq pki authenticate` does, so retracting a link in `sq` takes the trust away
+here too. A check made with **Trust…** in Hylki stays whatever `sq` says, and
+`sq` does not see it.
+
+Your own keys of either kind are used from Sequoia's key store, the soft keys
+that `sq key import` and `sq key generate` keep in
 `~/.local/share/sequoia/keystore/softkeys` (or under `$SEQUOIA_HOME`):
 
 - They are listed under *Settings → OpenPGP* with your GnuPG keys, marked
@@ -2318,8 +2391,9 @@ Your own v6 keys are used from Sequoia's key store, the soft keys that
   where `sq` finds it too. Deleting the key under *Settings → OpenPGP* takes
   it out of the key store.
 
-Hylki does not create v6 keys: make one with `sq key generate`. GnuPG and the
-programs that use it still do not see v6 keys.
+Hylki does not create v6 keys: make one with
+`sq key generate --own-key --profile rfc9580`. GnuPG and the programs that use
+it still do not see v6 keys, nor the keys that are only in Sequoia's stores.
 
 When an address has more than one key of yours, for instance a GnuPG key and
 a v6 key, turning on **Sign** or **Encrypt** in the composer lists them under
@@ -2646,6 +2720,25 @@ Its HTML or plain text, its attachments and the pictures in its text all
 come through. A message whose text Outlook kept only as RTF shows no text,
 and a message attached to it is left out.
 
+### Attached messages
+
+Messages attached to a message, as in a mailing list digest or mail
+forwarded as an attachment, are shown below its text, each in a box with its
+own sender, subject, recipients and date, and its own files under its text.
+They are in the attachment drawer as `.eml` files too. A click on a box's
+header closes or opens it. A double click on the header, or the button at its
+end, opens the message in a window of its own, where it can be answered and
+copied to a folder.
+
+The first 30 messages, or 4 MB of them, open by themselves, and the rest
+show their header until clicked. A message attached to an attached one is
+listed among that one's files. An encrypted message is shown only as a file,
+as reading it can ask for a passphrase.
+
+Remote content in attached messages is blocked or loaded with that of the
+message they came with. Printing includes them.
+**Settings → Conversations → Show attached messages in full** turns them off.
+
 ### Plain text
 
 Most formatted mail also carries a plain-text version written by the
@@ -2739,7 +2832,7 @@ task has no due date until **Due** is switched on.
 The event or task is written to the calendar or task list chosen in the
 dialog, from those in GNOME Online Accounts, Evolution or GNOME Calendar
 (Evolution Data Server). Events show up in GNOME Calendar, Evolution and the
-clock menu's agenda; tasks in Endeavour and Evolution. Calendars that only
+clock menu's agenda; tasks in the [task panel](#tasks), Endeavour and Evolution. Calendars that only
 read, such as Birthdays & Anniversaries, are not offered, nor is the
 Reminders list iCloud shows with a warning sign: Apple serves upgraded
 reminders over no calendar protocol, so a task written there never reaches
@@ -3353,9 +3446,10 @@ A new-mail notification shows the sender's face: their contact photo, else
 their Gravatar or their domain's icon when those Privacy switches are on, cut
 to a circle as in the list. A summary of several messages shows the face of
 the newest sender, the one its text names. A face not looked up yet is looked
-for for up to a second and a half before the notification goes up; without one
-the notification shows the app's icon, as it does with **Show sender and
-subject** off. Outside the Flatpak the
+for for up to four seconds before the notification goes up, which on most
+connections takes a fraction of a second. Without one by then the notification
+shows the domain's icon when one is stored, else the app's icon. With **Show
+sender and subject** off it shows the app's icon. Outside the Flatpak the
 picture is kept in `~/.cache/hylki/notifications/` for the desktop to read,
 the newest 32 at most.
 
@@ -3465,7 +3559,10 @@ source, or a distribution's own package, never looks.
   offers the restart. An update that needs a new permission cannot be
   installed this way, and the dialog says to use Software or
   `flatpak update` instead. The portal reports builds, not version numbers,
-  so the dialog names none.
+  so its own reports name none. **Check for Updates…** does not wait for
+  the portal: it compares the running build's commit (`/.flatpak-info`)
+  with the one in the repository's summary, and reads the version from the
+  apt repository, which every release publishes alongside the Flatpak.
 - **AppImage:** once a day, Hylki reads the header of its channel's
   `.zsync` file, the same file AppImageUpdate reads, and compares the
   newest AppImage's SHA-1 with its own. **Update** downloads the new
@@ -3480,8 +3577,7 @@ source, or a distribution's own package, never looks.
   `sudo apt update && sudo apt install --only-upgrade hylki`) with
   **Copy Command**. GNOME Software installs it as well.
 
-The burger menu shows **Check for Updates…** (except in the Flatpak,
-where the portal reports updates on its own), and **Update Available…**,
+The burger menu shows **Check for Updates…**, and **Update Available…**,
 **Updating…** or **Restart to Update…** while an update is pending. The
 download's dialog can be hidden, and the button brings it back; when an
 update has installed, the button says **Restart to Update**.
@@ -3553,7 +3649,10 @@ importing it on the same computer keeps the secret already there, and on
 another one, an account with its own OAuth client needs the secret typed in
 again.
 
-**Remote content**, once allowed for a message, is fetched by Hylki itself, with
+**Remote content** is loaded for one message by **Load** in the bar above
+it, **Show Remote Content** in its right-click menu or <kbd>Ctrl+I</kbd>, the
+key Evolution uses; the menu entry is there when Settings hides the bar.
+Once allowed for a message, it is fetched by Hylki itself, with
 no cookies and no Referer, and kept in `~/.cache/hylki/remote/` for a week, up
 to 2 GB, so a message shown again does not fetch it again. **Settings →
 Privacy → Pre-load remote content for the next messages** fetches it for the next

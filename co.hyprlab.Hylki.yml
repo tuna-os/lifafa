@@ -196,8 +196,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v2.0.0
-        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
+        tag: v2.1.1
+        commit: 5156b2a672472c7984f321e9298fb17175d9e360
         disable-submodules: true
       - type: dir
         path: native/tuta-unofficial-sdk/prepared
@@ -228,8 +228,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v2.0.0
-        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
+        tag: v2.1.1
+        commit: 5156b2a672472c7984f321e9298fb17175d9e360
         disable-submodules: true
       # The submodule is not part of the git source above, so it comes from
       # the checkout the build runs in (git submodule update --init).
@@ -247,6 +247,10 @@ modules:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --verbose
       - install -Dm755 target/release/hylki /app/bin/hylki
+      # Found ahead of the runtime's flatpak-spawn, which it runs: WebKit
+      # aborts the app when one of its processes fails to start, so a failed
+      # start is tried again (#774).
+      - install -Dm755 target/release/hylki-flatpak-spawn /app/bin/flatpak-spawn
       # Translations: each po/<lang>.po becomes a message catalogue under
       # /app/share/locale (kept in the app: separate-locales above),
       # and the launcher and metainfo get their translated fields merged in
@@ -269,8 +273,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v2.0.0
-        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
+        tag: v2.1.1
+        commit: 5156b2a672472c7984f321e9298fb17175d9e360
         disable-submodules: true
       # Vendored crate sources for the offline Flatpak build. Generate with:
       #   flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json

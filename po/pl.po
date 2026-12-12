@@ -314,6 +314,10 @@ msgstr "Czytanie"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Ta lista"
+
 msgid "Focus Mode"
 msgstr "Tryb skupienia"
 
@@ -1452,6 +1456,10 @@ msgstr "Usuń wszystkie etykiety"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Wyświetl zdalne treści"
+
 msgid "Print the message you are reading"
 msgstr "Drukuj czytaną wiadomość"
 
@@ -1927,6 +1935,10 @@ msgstr "Język zostanie zmieniony przy następnym uruchomieniu aplikacji Hylki."
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "Język zostanie zmieniony przy następnym uruchomieniu aplikacji Hylki."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Wyczyść zaznaczenie"
 
 msgid "Edit this message"
 msgstr "Modyfikuj tę wiadomość"
@@ -2454,6 +2466,10 @@ msgstr "Przeszukaj wiadomości (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Wyszukiwanie, filtry i sortowanie"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Podgląd wydruku (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -4434,6 +4450,10 @@ msgid "Store Unencrypted"
 msgstr "Wiadomość zaszyfrowana"
 
 #, fuzzy
+msgid "Edit Task"
+msgstr "Modyfikuj etykietę"
+
+#, fuzzy
 msgid "New Event"
 msgstr "Nowy kontakt"
 
@@ -4547,6 +4567,15 @@ msgstr "Czy trwale usunąć tę wiadomość?"
 msgid ""
 "Delete only this event, this and the ones after it, or every event in the "
 "series."
+msgstr ""
+
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Czy trwale usunąć tę wiadomość?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
 msgstr ""
 
 msgid "Only This Event"
@@ -7353,6 +7382,9 @@ msgstr ""
 msgid "Older"
 msgstr "Katalog"
 
+msgid "Double-click to open in a new window"
+msgstr "Kliknij dwukrotnie, aby otworzyć w nowym oknie"
+
 #, fuzzy
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
@@ -7450,9 +7482,6 @@ msgstr "Ukrywanie podglądu treści"
 #, fuzzy
 msgid "Copy Address"
 msgstr "Adres e-mail"
-
-msgid "Double-click to open in a new window"
-msgstr "Kliknij dwukrotnie, aby otworzyć w nowym oknie"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -8370,6 +8399,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Dodaj słowo"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Przełącz panel boczny"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Pisanie w oknie głównym"
+
 msgid "All Inboxes"
 msgstr "Wszystkie skrzynki odbiorcze"
 
@@ -8720,6 +8757,14 @@ msgstr "Usuń rozmowę"
 msgid "Attachments on each message"
 msgstr "Załączniki przy każdej wiadomości"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Wyświetl wiadomość tak, jak zostanie wysłana"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Wyślij pisaną wiadomość"
+
 msgid "Attachment drawer"
 msgstr "Szuflada załączników"
 
@@ -9053,6 +9098,10 @@ msgstr ""
 msgid "Show New Message button"
 msgstr "Wyświetl w wiadomości"
 
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Edytor odpowiedzi"
+
 msgid "Open at startup"
 msgstr "Widok po uruchomieniu"
 
@@ -9383,6 +9432,91 @@ msgstr "Wstaw odnośnik"
 
 msgid "Insert"
 msgstr "Wstaw"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Nie udało się oznaczyć wiadomości etykietą: {e}"
+
+#, fuzzy
+msgid "All Tasks"
+msgstr "Wszystkie typy"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "wygasa {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Ta lista"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Ta lista"
+
+msgid "Overdue"
+msgstr ""
+
+#, fuzzy
+msgid "This Week"
+msgstr "Ten katalog"
+
+msgid "No Due Date"
+msgstr ""
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Oznacz jako nieprzeczytane"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Oznacz jako przeczytane"
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Dodaj alias…"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Ta lista"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"W kontach online GNOME nie ma jeszcze konta Microsoft 365. Dodaj je w "
+"aplikacji Ustawienia → Konta online; usługa OneDrive będzie się przez nie "
+"logować i nic więcej nie trzeba tu robić."
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Brak nowych etykiet"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Dodaj do kontaktów"
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Czy opróżnić katalog „{name}”?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -12101,9 +12235,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Archiwizuj tę wiadomość"
-
-#~ msgid "Show remote content"
-#~ msgstr "Wyświetl zdalne treści"
 
 #~ msgid "Block remote content"
 #~ msgstr "Blokuj zdalne treści"

@@ -2,6 +2,142 @@
 
 ## Unreleased
 
+- **New: the task panel** (#783, requested by davidgmccall). The task lists
+  of Google Tasks, Microsoft To Do, CalDAV servers and this computer, which
+  Evolution Data Server keeps in step with their servers, down the right of
+  the window in the day panel's place, beside the mail, Contacts or the
+  calendar. A tasks button in the reader's toolbar and the calendar's
+  header, Main Menu → Layout → Task Panel and Ctrl+Shift+O show it. Tasks
+  are grouped by when they are due, subtasks under their task, completed
+  ones folded at the end. A line typed at the top adds a task, a day in it
+  setting the due date; the circle completes one, with Undo; a click opens
+  it to change its title, list, due date or note. A repeating task moves on
+  to its next due day when completed, except on Microsoft 365 and Exchange,
+  which do that themselves. Stored as `task_panel` and `task_list` in
+  `calendar.toml`.
+- **Fix: v4 keys in Sequoia's stores were not seen** (#759, reported by
+  andrzejczerniak). Hylki took only v6 keys from Sequoia's certificate
+  store and key store, and left every v4 key there to GnuPG. `sq` makes v4
+  keys unless given `--profile rfc9580`, and neither a key it makes nor a
+  certificate `sq cert import` adds reaches GnuPG, so a second key of your
+  own and other people's keys were missing. Every key in the stores that
+  GnuPG does not have is now listed and used from there: your own sign
+  and open mail encrypted to them, and other people's take encrypted mail
+  and have their signatures checked. A key GnuPG has too stays GnuPG's,
+  and the trust root and authorities `sq` keeps in the store for itself
+  are not listed.
+- **New: keys `sq` authenticates are trusted** (#759). A key in Sequoia's
+  certificate store that you linked with `sq pki link add`, or that a key
+  you linked as an authority vouches for, is trusted in Hylki for the
+  addresses `sq` authenticates, without a second check under Settings →
+  OpenPGP. The certifications are read with Sequoia's web of trust
+  (`sequoia-wot`), as `sq pki authenticate` reads them, so a retracted
+  link stops counting. A check made with Trust… in Hylki still stands by
+  itself.
+
+## 2.1.1 — 2026-12-11
+
+A patch release: Check for Updates in the Flatpak, calendar text that
+keeps its size with the app's text size, the one-minute mail check
+named in every language, and the Japanese translation.
+
+- **New: Check for Updates in the Flatpak.** The burger menu's Check for
+  Updates… now shows in the Flatpak as well, and looks at the repository
+  at once instead of waiting up to 30 minutes for the Flatpak portal. It
+  compares the running build with the repository's and names the new
+  version.
+- **Fix: month view drew events over the date at larger text sizes**
+  (#787, PR #788 by inryoku). The calendar applied the display's DPI to
+  its text twice, so its text grew faster than the rest of the app's with
+  Settings → Appearance → Text size, and the month grid's rows had a fixed
+  height. Calendar text now has the same size as the app's own in every
+  view, about a quarter smaller than before at the default size, and month
+  rows are measured from it; a row too short for an event puts "N more"
+  beside the date.
+- **Fix: the one-minute mail check showed `{n}` in some languages** (PR
+  #789 by inryoku). "Every minute" is also the calendar's recurrence label,
+  which a language with one plural form translates with the count in it.
+  Settings now fills in the count.
+
+- **Translations:** Japanese (PR #789 by inryoku), new, all 2923
+  strings translated.
+
+## 2.1.0 — 2026-12-11
+
+Everything from 2.1.0-beta.1 to 2.1.0-beta.6. OpenPGP v6 keys through
+Sequoia, update alerts, attached messages shown in full, Quote Selection,
+Ctrl+I for remote content, a wider sidebar with Refresh at its foot if
+wanted, Hylki as the desktop's calendar application, event colors, a longer
+Coming Up, answers that cover chosen occurrences of a repeating meeting and
+a fix for a crash when opening a reply in the Flatpak.
+
+- **Fix: notifications for mail waiting at startup had no face** (#693,
+  reported by wokawoka). A notification waited a second and a half for its
+  sender's face. At startup that lookup stood in line behind the list's own,
+  one for every sender in it, and the notification went up with the app's
+  icon. It now goes ahead of them, and on a slow connection the notification
+  waits up to four seconds instead. When the wait still runs out, the
+  notification shows the domain's icon if one is stored. Mail read on
+  another device during that wait is no longer announced. Through the
+  Flatpak on Plasma, a notification posted again for the same account no
+  longer leaves the earlier one on screen beside it.
+
+- **New: Ctrl+I loads remote content** (#785, requested by TiemenSch). The
+  key loads the blocked remote content of the message being read, as the
+  bar's **Load** does, in the main window and a message's own, as in
+  Evolution. A composer keeps Ctrl+I for italic.
+
+- **Fix: switching the calendar's view forgot the day panel** opened since
+  the calendar was first shown, at the next start.
+
+- **New: attached messages shown in full** (#778, requested by adri99-net).
+  Messages attached to a message, as in a mailing list digest or mail
+  forwarded as an attachment, are shown below it, each with its own header
+  and files. A click on a header closes or opens that message, and a double
+  click opens it in its own window. Up to 30 messages or 4 MB open by
+  themselves; the rest show their header. They follow the remote content
+  choice of the message they came with, and print with it. Encrypted ones
+  stay files. Settings → Conversations → **Show attached messages in full**
+  turns it off. Stored as `attached_messages` in `privacy.toml`.
+
+- **New: Refresh at the bottom of the sidebar** (#780, requested by polgiron).
+  Settings → Sidebar → Layout has **Refresh button position**. At the bottom,
+  Refresh is in the account rail above Settings, with the sidebar open,
+  folded or slid out over the panes, and the account circles move up into
+  its place at the top. The top stays the default, and the classic layout keeps it there.
+  Stored as `refresh_bottom` in `privacy.toml`.
+
+- **Fix: the main menu button went missing from a folded sidebar** when the
+  classic layout was turned on or off while it was folded, until the sidebar
+  was opened.
+
+- **Fix: an answer to a repeating meeting covered the whole series** (#777,
+  reported by 3v1n0). Accept, Maybe and Decline in the calendar now ask
+  whether the answer is for that event only, that one and the ones after it,
+  or all of them, and the reply to the organizer names the occurrences. An
+  answer for all of them includes occurrences that were moved or changed.
+  For "this and following" the series takes the new answer and the earlier
+  occurrences, up to the last 100, are written out with the one they had.
+  An answer mailed for a single occurrence, from the reader too, now names
+  it in its own time zone; without it the organizer's calendar could miss
+  the occurrence.
+
+- **Fix: a crash when opening a reply in the Flatpak** (#774, reported by
+  3v1n0). WebKit starts its processes through the Flatpak portal on the host
+  and ends the whole app when one fails to start (WebKit bug 305344). The
+  Flatpak now has its own `flatpak-spawn` ahead of the runtime's, which keeps
+  WebKit waiting and tries up to three more times. Each failure and its
+  reason goes to the log, and so into a crash report.
+
+- **New: quoting only the selected text** (#775, requested by 3v1n0). With
+  text selected in a message, its right-click menu has **Quote Selection**
+  with Reply, Reply All and Forward. The quote keeps paragraphs, lists,
+  links, tables and emphasis, and leaves out colors, pictures and text that
+  does not show. It opens unfolded, text from an earlier quote stays a quote
+  within it, and the forward attaches none of the message's files. The
+  toolbar, the keys and the menu's own Reply quote the whole message as
+  before.
+
 - **New: more in Coming Up** (#773, requested by CDrummond). The day
   panel's list starts with what is left of today, events that have ended
   dropping out as they end. Settings → Calendars → Day Panel has **Show the
@@ -180,11 +316,11 @@
 
 - **Translations:** Brazilian Portuguese (PRs #758 and #768 by Jeferson
   Araujo): the dialogs for changing or deleting a repeating event, and the
-  calendar's week and working-hours settings. German (PRs #763 and #776 by
-  Samuel Edlmeier) complete, all 2914 strings. Simplified Chinese (PR #764 by
-  lancelee25, and PR #772 by Leo Huo for the OpenPGP prompts) and Spanish
-  (PR #766 by Miguel Angel Nieto) updated, with 2884 and 2868 of 2914
-  translated.
+  calendar's week and working-hours settings. German (PRs #763, #776,
+  #779, #781 and #786 by Samuel Edlmeier), Simplified Chinese (PR #764 by
+  lancelee25, and PR #772 by Leo Huo for the OpenPGP prompts), French (PRs
+  #782 and #784 by frenchy82) and Spanish (PR #766 by Miguel Angel Nieto)
+  updated, with 2923, 2884, 2922 and 2868 of 2923 translated.
 
 ## 2.0.0 — 2026-12-04
 

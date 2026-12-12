@@ -315,6 +315,10 @@ msgstr "Olvasás"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Ez a lista"
+
 msgid "Focus Mode"
 msgstr "Fókusz mód"
 
@@ -1421,6 +1425,10 @@ msgstr "Minden címke eltávolítása"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Távoli tartalom megjelenítése"
+
 msgid "Print the message you are reading"
 msgstr "Olvasott üzenet nyomtatása"
 
@@ -1892,6 +1900,10 @@ msgstr "A nyelvi módosítások a Hylki következő indításakor lépnek életb
 #, fuzzy
 msgid "The new language applies after app restarts."
 msgstr "A nyelvi módosítások a Hylki következő indításakor lépnek életbe."
+
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Kijelölés törlése"
 
 msgid "Edit this message"
 msgstr "Üzenet szerkesztése"
@@ -2389,6 +2401,10 @@ msgstr "Üzenetek keresése (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Keresés, szűrők és rendezés"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Nyomtatási előnézet (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -4359,6 +4375,10 @@ msgid "Store Unencrypted"
 msgstr "Nincs dekódolva"
 
 #, fuzzy
+msgid "Edit Task"
+msgstr "Címke szerkesztése"
+
+#, fuzzy
 msgid "New Event"
 msgstr "Új névjegy"
 
@@ -4468,6 +4488,15 @@ msgstr "Véglegesen törli ezt az üzenetet?"
 msgid ""
 "Delete only this event, this and the ones after it, or every event in the "
 "series."
+msgstr ""
+
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Véglegesen törli ezt az üzenetet?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
 msgstr ""
 
 msgid "Only This Event"
@@ -7234,6 +7263,9 @@ msgstr ""
 msgid "Older"
 msgstr "Mappa"
 
+msgid "Double-click to open in a new window"
+msgstr "Kattintson duplán az új ablakban való megnyitáshoz"
+
 #, fuzzy
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
@@ -7329,9 +7361,6 @@ msgstr "Elrejtés a preview text"
 #, fuzzy
 msgid "Copy Address"
 msgstr "Hivatkozás másolása"
-
-msgid "Double-click to open in a new window"
-msgstr "Kattintson duplán az új ablakban való megnyitáshoz"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -8236,6 +8265,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Szó hozzáadása"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Oldalsáv ki/bekapcsolása"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Levélírás a főablakban"
+
 msgid "All Inboxes"
 msgstr "Összes beérkezett"
 
@@ -8589,6 +8626,14 @@ msgstr "Beszélgetés törlése"
 msgid "Attachments on each message"
 msgstr "Mellékletek az egyes üzenetekhez"
 
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Az üzenet megjelenítése úgy, ahogyan elküldésre kerül"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Küldd el az éppen írt üzenetet"
+
 msgid "Attachment drawer"
 msgstr "Csatolmány tároló"
 
@@ -8921,6 +8966,10 @@ msgstr ""
 #, fuzzy
 msgid "Show New Message button"
 msgstr "Megjelenítés az üzenetben"
+
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Válasz szerkesztő"
 
 msgid "Open at startup"
 msgstr "Automatikus indítás rendszerindításkor"
@@ -9256,6 +9305,90 @@ msgstr "Hivatkozás Beszúrása"
 
 msgid "Insert"
 msgstr "Beszúrás"
+
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Nem sikerült a csillagozás: {e}"
+
+#, fuzzy
+msgid "All Tasks"
+msgstr "Minden típus"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "lejár: {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Ez a lista"
+
+msgid "Overdue"
+msgstr ""
+
+#, fuzzy
+msgid "This Week"
+msgstr "Ez a mappa"
+
+msgid "No Due Date"
+msgstr ""
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Megjelölés olvasatlanként"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Megjelölés olvasottként"
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Álnév (alias) hozzáadása…"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Még nincs Microsoft 365-fiók a GNOME Internetes Fiókok között. Adjon hozzá "
+"egyet a Beállítások → Internetes Fiókok alatt; a OneDrive ezután azon "
+"keresztül jelentkezik be, és itt nincs több teendő."
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Nincs új címke"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Hozzáadás a névjegyekhez"
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Kiüríti ezt: „{name}”?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy
 msgid "Show or hide favorites"
@@ -11989,9 +12122,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Üzenet archiválása"
-
-#~ msgid "Show remote content"
-#~ msgstr "Távoli tartalom megjelenítése"
 
 #~ msgid "Block remote content"
 #~ msgstr "Távoli tartalom letiltása"
