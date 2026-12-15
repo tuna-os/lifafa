@@ -95,9 +95,10 @@ WebAuthn) are not supported as a second factor for Tuta or Proton.
 ## Build from source
 
 Lifafa is built as a Flatpak from a rebranded copy of the tree. It needs
-`flatpak-builder`, the GNOME 50 SDK, and the `rust-stable` and `golang` SDK
-extensions for 25.08. `cargo-sources.json` is written by
-`flatpak-cargo-generator.py`, which is not in this repository: it comes from
+`flatpak-builder`, the GNOME 50 SDK, and the `rust-stable`, `golang` and
+`llvm20` SDK extensions for 25.08 (`llvm20` provides the libclang that
+Sequoia's OpenSSL bindings are generated with). `cargo-sources.json` is
+written by `flatpak-cargo-generator.py`, which is not in this repository: it comes from
 [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo)
 and runs on Python 3 with the `aiohttp` and `tomlkit` modules installed.
 `fork-release.yml` downloads it the same way:
