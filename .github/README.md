@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> **Development moved to [tuna-os/gtk-office-suite](https://github.com/tuna-os/gtk-office-suite) (`lifafa/`) on 2026-11-13.** Report problems in [its issues](https://github.com/tuna-os/gtk-office-suite/issues?q=is%3Aissue+label%3Alifafa) with the `lifafa` label; releases are tagged `lifafa-v*` in [its releases](https://github.com/tuna-os/gtk-office-suite/releases). This repository takes no new work and will be archived ([#21](https://github.com/tuna-os/lifafa/issues/21)). Existing installs keep updating.
+> **Development moved to [tuna-os/gtk-office-suite](https://github.com/tuna-os/gtk-office-suite) (`lifafa/`) on 2026-11-13.** Report problems in [its issues](https://github.com/tuna-os/gtk-office-suite/issues?q=is%3Aissue+label%3Alifafa) with the `lifafa` label; releases are tagged `lifafa-v*` in [its releases](https://github.com/tuna-os/gtk-office-suite/releases). This repository takes no new work and is archived ([#21](https://github.com/tuna-os/lifafa/issues/21)). Installs from tuna-os.github.io/lifafa no longer update: install a bundle from the suite's `lifafa-v*` releases or the `ghcr.io/tuna-os/lifafa` image instead.
 
 # Lifafa
 
